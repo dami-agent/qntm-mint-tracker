@@ -5,6 +5,7 @@ const form = document.querySelector("#form");
 const input = document.querySelector("#address");
 
 const fmt = new Intl.NumberFormat("en-US");
+let currentMode = "vault";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -33,9 +34,21 @@ function renderOverview(data) {
   const minted = el("p", "minted");
   minted.append(document.createTextNode(fmt.format(data.minted)));
   minted.append(el("span", null, ` / ${fmt.format(data.max)}`));
-  const badge = el("div", "badge full", data.frozen ? "冻结快照 · 已满额" : (data.stillMinting ? "仍在铸造" : "已到上限"));
+  const mode = data.mode || {};
+  const badgeText = data.frozen
+    ? (data.stillMinting ? "冻结快照 · 未满额" : "冻结快照 · 已满额")
+    : (data.stillMinting ? "仍在铸造" : "已到上限");
+  const badge = el("div", data.stillMinting ? "badge" : "badge full", badgeText);
   figures.append(minted, badge);
   hero.append(figures);
+  if (mode.label) {
+    const modeLine = el("p", "mode-current");
+    modeLine.textContent = `当前口径：${mode.label}。${mode.description || ""}`;
+    hero.append(modeLine);
+  }
+  if (data.vaultRule && (mode.id || currentMode) === "vault") {
+    hero.append(el("p", "fine", `金库判定：${data.vaultRule}`));
+  }
 
   const bar = el("div", "bar");
   const fill = document.createElement("i");
@@ -80,7 +93,10 @@ function renderOverview(data) {
   const snapTime = range.holderSnapshotTime || data.lastBlockTimeText || "—";
   const stale = !data.message || /正在启动索引|正在扫描|正在解析|正在核对/.test(data.message);
   const extra = !stale && data.message ? data.message : "";
-  index.textContent = `这是冻结快照，不是实时更新。有效铸造按铭文在区块顺序计入，区间为部署区块 ${fmt.format(range.deployHeight || 978866)} 到满额区块 ${fmt.format(range.capHeight || 978978)}；不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海），以便查询当时的当前持有地址。${holderWhen}。不再每 5 分钟扫链。${extra}`;
+  const endH = range.capHeight || range.modeEndHeight;
+  const endT = range.capTime || range.modeEndTime || "—";
+  const endLabel = range.capHeight ? "满额区块" : "该口径最后一笔有效 mint 区块";
+  index.textContent = `这是冻结快照，不是实时更新。有效铸造按铭文在区块顺序计入；部署区块 ${fmt.format(range.deployHeight || 978866)}，${endH != null ? `${endLabel} ${fmt.format(endH)}（${endT}，上海）` : "该口径尚未打满"}。不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海）。${holderWhen}。不再每 5 分钟扫链。${extra}`;
   hero.append(index);
   if (data.error) hero.append(el("p", "err", data.error));
 
@@ -270,6 +286,58 @@ let holdersCache = null;
 let holdersPromise = null;
 let fundersCache = null;
 let fundersPromise = null;
+let funderListCache = null;
+let funderListPromise = null;
+let listPage = 0;
+let listFilter = "";
+let listHighlight = null;
+const LIST_PAGE = 25;
+
+function modeFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const q = params.get("mode");
+  if (q === "all" || q === "vault") return q;
+  const hash = location.hash.replace(/^#/, "");
+  if (hash.startsWith("mode=")) {
+    const v = hash.slice(5);
+    if (v === "all" || v === "vault") return v;
+  }
+  return "vault";
+}
+
+function setModeInUrl(mode) {
+  const url = new URL(location.href);
+  url.searchParams.set("mode", mode);
+  history.replaceState(null, "", url);
+}
+
+function modeDataPath(file) {
+  return `data/modes/${currentMode}/${file}`;
+}
+
+function clearModeCaches() {
+  overviewCache = null;
+  holdersCache = null;
+  holdersPromise = null;
+  fundersCache = null;
+  fundersPromise = null;
+  funderListCache = null;
+  funderListPromise = null;
+  listHighlight = null;
+}
+
+function syncModeBar() {
+  const note = document.querySelector("#mode-note");
+  for (const btn of document.querySelectorAll(".mode-switch [data-mode]")) {
+    const selected = btn.getAttribute("data-mode") === currentMode;
+    btn.setAttribute("aria-selected", selected ? "true" : "false");
+  }
+  if (note) {
+    note.textContent = currentMode === "vault"
+      ? "默认按部署者口径：只统计铸造时落在一次性 P2WSH 金库形态上的有效 mint。可切换回「全部规范 mint」原口径。"
+      : "原口径：只要铭文 JSON 规范且未超 max 即计入，不要求打进 PQSB 金库。可切换到部署者金库口径。";
+  }
+}
 
 function normalizeClientAddress(input) {
   if (typeof input !== "string") return null;
@@ -283,7 +351,7 @@ function normalizeClientAddress(input) {
 async function loadHolders() {
   if (holdersCache) return holdersCache;
   if (!holdersPromise) {
-    holdersPromise = fetch("data/holders.json", { cache: "no-store" })
+    holdersPromise = fetch(modeDataPath("holders.json"), { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("持有人索引读取失败");
         holdersCache = await response.json();
@@ -300,7 +368,7 @@ async function loadHolders() {
 async function loadFunders() {
   if (fundersCache) return fundersCache;
   if (!fundersPromise) {
-    fundersPromise = fetch("data/funders.json", { cache: "no-store" })
+    fundersPromise = fetch(modeDataPath("funders.json"), { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("付款归因读取失败");
         fundersCache = await response.json();
@@ -314,12 +382,27 @@ async function loadFunders() {
   return fundersPromise;
 }
 
+async function loadFunderList() {
+  if (funderListCache) return funderListCache;
+  if (!funderListPromise) {
+    funderListPromise = fetch(modeDataPath("funder-list.json"), { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("付款地址列表读取失败");
+        funderListCache = await response.json();
+        return funderListCache;
+      })
+      .catch((error) => {
+        funderListPromise = null;
+        throw error;
+      });
+  }
+  return funderListPromise;
+}
+
 function lookupAddress(address, holders, funders, overview) {
   const row = holders[address];
   const funded = funders[address];
-  const baseMessage = overview.addressReady
-    ? "余额按当前持有人计算；付款地址只会合并该付款资助打出、且归因明确的有效 mint（跟铭文当前所在地址，不把无关地址并进来）。"
-    : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`;
+  const baseMessage = "余额按当前持有人计算；付款地址只会合并该付款资助打出、且归因明确的有效 mint。数字只含当前所选统计口径。";
 
   if (!row && !funded) {
     return {
@@ -341,13 +424,10 @@ function lookupAddress(address, holders, funders, overview) {
       holdersUpdatedText: overview.holdersUpdatedText || null,
       scannedHeight: overview.scannedHeight,
       lastBlockTimeText: overview.lastBlockTimeText,
-      message: overview.addressReady
-        ? "这个地址在目前已索引的有效 qntm mint 里没有余额，也不是已归因的付款地址。"
-        : baseMessage,
+      message: "在当前口径下，这个地址没有余额，也不是已归因的付款地址。",
     };
   }
 
-  // Avoid double-counting: funded map already excludes mints still held by the payer.
   const heldIds = new Set((row?.inscriptions || []).map((item) => item.id));
   const fundedRows = (funded?.inscriptions || []).filter((item) => !heldIds.has(item.id));
 
@@ -374,30 +454,6 @@ function lookupAddress(address, holders, funders, overview) {
   };
 }
 
-const LIST_PAGE = 25;
-let funderListCache = null;
-let funderListPromise = null;
-let listPage = 0;
-let listFilter = "";
-let listHighlight = null;
-
-async function loadFunderList() {
-  if (funderListCache) return funderListCache;
-  if (!funderListPromise) {
-    funderListPromise = fetch("data/funder-list.json", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("付款地址列表读取失败");
-        funderListCache = await response.json();
-        return funderListCache;
-      })
-      .catch((error) => {
-        funderListPromise = null;
-        throw error;
-      });
-  }
-  return funderListPromise;
-}
-
 function filteredFunderRows(list) {
   const rows = list.rows || [];
   const q = listFilter.trim().toLowerCase();
@@ -407,8 +463,7 @@ function filteredFunderRows(list) {
 
 function renderFunderList() {
   const box = document.querySelector("#holder-list-body");
-  if (!box) return;
-  if (!funderListCache) return;
+  if (!box || !funderListCache) return;
   const all = funderListCache.rows || [];
   const rows = filteredFunderRows(funderListCache);
   const pages = Math.max(1, Math.ceil(rows.length / LIST_PAGE));
@@ -427,8 +482,8 @@ function renderFunderList() {
   filter.value = listFilter;
   filter.setAttribute("aria-label", "筛选付款地址");
   filter.addEventListener("input", () => {
-    const start = filter.selectionStart;
-    const end = filter.selectionEnd;
+    const startPos = filter.selectionStart;
+    const endPos = filter.selectionEnd;
     listFilter = filter.value;
     listPage = 0;
     renderFunderList();
@@ -436,7 +491,7 @@ function renderFunderList() {
     if (again) {
       again.focus();
       const max = again.value.length;
-      again.setSelectionRange(Math.min(start, max), Math.min(end, max));
+      again.setSelectionRange(Math.min(startPos, max), Math.min(endPos, max));
     }
   });
   tools.append(filter);
@@ -447,12 +502,12 @@ function renderFunderList() {
     ? `另有 ${fmt.format(funderListCache.unattributedCount)} 笔、共 ${fmt.format(funderListCache.unattributedAmt)} qntm 无法唯一归因到付款地址，没有进入本表。`
     : "";
   summary.textContent = listFilter
-    ? `共 ${fmt.format(all.length)} 个付款地址，筛选后 ${fmt.format(rows.length)} 个。${unattr}`
-    : `共 ${fmt.format(all.length)} 个付款地址，按合并余额从高到低排列。${unattr}`;
+    ? `当前口径下共 ${fmt.format(all.length)} 个付款地址，筛选后 ${fmt.format(rows.length)} 个。${unattr}`
+    : `当前口径下共 ${fmt.format(all.length)} 个付款地址，按合并余额从高到低排列。${unattr}`;
   box.append(summary);
 
   if (!rows.length) {
-    box.append(el("div", "empty", "没有符合条件的付款地址。"));
+    box.append(el("div", "empty", "当前口径下没有符合条件的付款地址。"));
     return;
   }
 
@@ -460,9 +515,7 @@ function renderFunderList() {
   const table = document.createElement("table");
   const thead = document.createElement("thead");
   const hr = document.createElement("tr");
-  for (const name of ["付款地址", "合并余额（qntm）", "有效 mint", "独立地址"]) {
-    hr.append(el("th", null, name));
-  }
+  for (const name of ["付款地址", "合并余额（qntm）", "有效 mint", "独立地址"]) hr.append(el("th", null, name));
   thead.append(hr);
   table.append(thead);
   const tbody = document.createElement("tbody");
@@ -477,8 +530,7 @@ function renderFunderList() {
         selectFunder(row.address);
       }
     });
-    const addr = el("td", "addr", row.address);
-    tr.append(addr);
+    tr.append(el("td", "addr", row.address));
     tr.append(el("td", "amt", fmt.format(row.balance)));
     tr.append(el("td", "amt", fmt.format(row.count)));
     tr.append(el("td", "amt", fmt.format(row.destinationCount)));
@@ -540,11 +592,26 @@ function revealFunderInList(address) {
 }
 
 async function loadOverview() {
-  const response = await fetch("data/overview.json", { cache: "no-store" });
+  const response = await fetch(modeDataPath("overview.json"), { cache: "no-store" });
   if (!response.ok) throw new Error("概览读取失败");
   overviewCache = await response.json();
   renderOverview(overviewCache);
-  Promise.all([loadHolders(), loadFunders(), loadFunderList().then(renderFunderList)]).catch(() => {});
+  syncModeBar();
+  await Promise.all([loadHolders(), loadFunders(), loadFunderList().then(renderFunderList)]);
+}
+
+async function switchMode(mode) {
+  if (mode !== "vault" && mode !== "all") return;
+  if (mode === currentMode && overviewCache) return;
+  currentMode = mode;
+  setModeInUrl(mode);
+  clearModeCaches();
+  syncModeBar();
+  hero.replaceChildren(el("p", "loading", "正在切换口径…"));
+  document.querySelector("#holder-list-body")?.replaceChildren(el("p", "loading", "正在读取付款地址列表…"));
+  result.replaceChildren();
+  await loadOverview();
+  if (input.value.trim()) form.requestSubmit();
 }
 
 form.addEventListener("submit", async (event) => {
@@ -564,6 +631,7 @@ form.addEventListener("submit", async (event) => {
     const data = lookupAddress(address, holders, funders, overviewCache);
     const url = new URL(location.href);
     url.searchParams.set("address", data.address);
+    url.searchParams.set("mode", currentMode);
     history.replaceState(null, "", url);
     renderResult(data);
     if (data.fundedCount || (funderListCache && (funderListCache.rows || []).some((row) => row.address === data.address))) {
@@ -576,13 +644,24 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
-const params = new URLSearchParams(location.search);
-if (params.get("address")) {
-  input.value = params.get("address");
-  form.requestSubmit();
-}
-
-loadOverview().catch(() => {
-  hero.replaceChildren(el("p", "err", "账本暂时读不出来。"));
+currentMode = modeFromUrl();
+setModeInUrl(currentMode);
+syncModeBar();
+document.querySelector(".mode-switch")?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-mode]");
+  if (!btn) return;
+  switchMode(btn.getAttribute("data-mode")).catch(() => {
+    hero.replaceChildren(el("p", "err", "切换口径失败。"));
+  });
 });
-setInterval(() => loadOverview().catch(() => {}), 60000);
+
+const params = new URLSearchParams(location.search);
+if (params.get("address")) input.value = params.get("address");
+
+loadOverview()
+  .then(() => {
+    if (params.get("address")) form.requestSubmit();
+  })
+  .catch(() => {
+    hero.replaceChildren(el("p", "err", "账本暂时读不出来。"));
+  });

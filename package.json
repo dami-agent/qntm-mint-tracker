@@ -9,6 +9,7 @@
     "start": "node src/server.js",
     "test": "node --test",
     "export": "node scripts/export-static.js",
-    "scan-once": "node scripts/scan-once.js"
+    "scan-once": "node scripts/scan-once.js",
+    "export-dual": "node scripts/build-dual-export.js"
   }
 }

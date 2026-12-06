@@ -48,12 +48,16 @@ a { color: var(--link); }
 }
 .lookup, .notes { margin-top: 18px; }
 .figures { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; }
+.figures-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .minted { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: clamp(36px, 6vw, 56px); letter-spacing: -0.04em; margin: 0; }
 .minted span { font-size: 0.42em; color: var(--muted); letter-spacing: 0; }
+.pct { margin: 0; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: clamp(22px, 3.6vw, 30px); color: var(--seal); letter-spacing: -0.02em; font-weight: 500; }
 .badge { border: 1px solid var(--moss); color: var(--moss); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
 .badge.full { border-color: var(--seal); color: var(--seal); }
-.bar { height: 10px; background: #e4d9c6; border-radius: 999px; margin: 16px 0; overflow: hidden; }
+.bar-row { display: flex; align-items: center; gap: 12px; margin: 16px 0; }
+.bar { flex: 1; height: 10px; background: #e4d9c6; border-radius: 999px; overflow: hidden; margin: 0; }
 .bar > i { display: block; height: 100%; background: var(--seal); border-radius: inherit; }
+.bar-pct { flex: 0 0 auto; font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 8px 0 0; }
 .stat { border-top: 1px solid var(--rule); padding-top: 8px; }
 .stat b { display: block; font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 500; font-size: 18px; }

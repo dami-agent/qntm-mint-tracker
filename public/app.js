@@ -37,13 +37,18 @@ function renderOverview(data) {
   const mode = data.mode || {};
   const modeId = mode.id || currentMode;
   const liveScan = Boolean(data.liveScan) || (data.stillMinting && modeId === "vault" && !data.frozen);
+  const pctRaw = data.max > 0 ? (Number(data.minted) / Number(data.max)) * 100 : 0;
+  const pct = Math.min(100, Math.round(pctRaw * 100) / 100);
+  const pctText = `${pct.toFixed(2)}%`;
   const badgeText = data.stillMinting
     ? (liveScan ? "仍在铸造 · 约每 5 分钟更新" : "未满额")
     : "已满额";
   const badge = el("div", data.stillMinting ? "badge" : "badge full", badgeText);
   const seal = document.getElementById("seal");
   if (seal) seal.textContent = liveScan ? "扫链" : "满额";
-  figures.append(minted, badge);
+  const figuresLeft = el("div", "figures-left");
+  figuresLeft.append(minted, el("p", "pct", pctText));
+  figures.append(figuresLeft, badge);
   hero.append(figures);
   if (mode.label) {
     const modeLine = el("p", "mode-current");
@@ -54,11 +59,13 @@ function renderOverview(data) {
     hero.append(el("p", "fine", `金库判定：${data.vaultRule}`));
   }
 
+  const barRow = el("div", "bar-row");
   const bar = el("div", "bar");
   const fill = document.createElement("i");
-  fill.style.width = `${Math.min(100, data.progress)}%`;
+  fill.style.width = `${pct}%`;
   bar.append(fill);
-  hero.append(bar);
+  barRow.append(bar, el("span", "bar-pct", pctText));
+  hero.append(barRow);
 
   const range = data.indexRange || {};
   const cap = data.capReached && data.capReached.height != null ? data.capReached : null;

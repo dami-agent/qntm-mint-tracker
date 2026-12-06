@@ -156,3 +156,11 @@ h4 { font-family: "Noto Serif SC", "Songti SC", serif; font-size: 18px; margin: 
 .mode-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 
 .mode-current { margin: 12px 0 0; color: var(--seal); font-weight: 500; }
+
+.reveal-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.reveal-tiers .tier { border: 1px solid #d7cbb6; border-radius: 10px; padding: 8px 10px; font-size: 13px; background: #f7f1e6; }
+.reveal-tiers .tier.ok { border-color: var(--moss); color: var(--moss); }
+.reveal-tiers .tier.bad { border-color: var(--seal); color: var(--seal); }
+.reveal-tiers .tier.pending { border-color: #9a7b2f; color: #7a5f1f; }
+@media (max-width: 800px) { .reveal-tiers { grid-template-columns: 1fr; } }
+.mode-switch { flex-wrap: wrap; }

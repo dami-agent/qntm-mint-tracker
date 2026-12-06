@@ -11,9 +11,11 @@ async function vaultStillOpen() {
   if (PROTOCOL.frozen) return false;
   if (!PROTOCOL.scanWhileVaultOpen) return !PROTOCOL.frozen;
   const candidates = [
-    path.join(outDir, "data", "modes", "vault", "overview.json"),
+    path.join(outDir, "data", "modes", "reveal", "overview.json"),
+    path.join(ROOT, "site", "data", "modes", "reveal", "overview.json"),
+    path.join(outDir, "data", "overview.json"),
     path.join(ROOT, "site", "data", "modes", "vault", "overview.json"),
-    path.join(ROOT, "data", "modes", "vault", "overview.json"),
+    path.join(ROOT, "site", "data", "modes", "morph", "overview.json"),
   ];
   for (const file of candidates) {
     try {

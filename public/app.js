@@ -5,7 +5,7 @@ const form = document.querySelector("#form");
 const input = document.querySelector("#address");
 
 const fmt = new Intl.NumberFormat("en-US");
-let currentMode = "vault";
+let currentMode = "reveal";
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -36,7 +36,7 @@ function renderOverview(data) {
   minted.append(el("span", null, ` / ${fmt.format(data.max)}`));
   const mode = data.mode || {};
   const modeId = mode.id || currentMode;
-  const liveScan = Boolean(data.liveScan) || (data.stillMinting && modeId === "vault" && !data.frozen);
+  const liveScan = Boolean(data.liveScan) || (data.stillMinting && (modeId === "reveal" || modeId === "morph" || modeId === "vault") && !data.frozen);
   const pctRaw = data.max > 0 ? (Number(data.minted) / Number(data.max)) * 100 : 0;
   const pct = Math.min(100, Math.round(pctRaw * 100) / 100);
   const pctText = `${pct.toFixed(2)}%`;
@@ -55,8 +55,17 @@ function renderOverview(data) {
     modeLine.textContent = `当前口径：${mode.label}。${mode.description || ""}`;
     hero.append(modeLine);
   }
-  if (data.vaultRule && modeId === "vault") {
-    hero.append(el("p", "fine", `金库判定：${data.vaultRule}`));
+  if (data.vaultRule && (modeId === "vault" || modeId === "morph" || modeId === "reveal")) {
+    hero.append(el("p", "fine", `判定规则：${data.vaultRule}`));
+  }
+  if (data.revealStats && (modeId === "reveal")) {
+    const rs = data.revealStats;
+    const tiers = el("div", "reveal-tiers");
+    tiers.append(el("div", "tier ok", `已确认有效 ${fmt.format(rs.confirmedCount || 0)} 笔 · ${fmt.format(rs.confirmedAmt || 0)}`));
+    tiers.append(el("div", "tier bad", `已揭示作废 ${fmt.format(rs.burnedCount || 0)} 笔 · ${fmt.format(rs.burnedAmt || 0)}`));
+    tiers.append(el("div", "tier pending", `薛定谔/待揭示 ${fmt.format(rs.schrodingerCount || 0)} 笔 · ${fmt.format(rs.schrodingerAmt || 0)}`));
+    hero.append(tiers);
+    hero.append(el("p", "fine", "供应进度只计「已确认有效」。未花费的 P2WSH 仍是待揭示，不会把总量标成已满额。"));
   }
 
   const barRow = el("div", "bar-row");
@@ -333,13 +342,15 @@ const LIST_PAGE = 25;
 function modeFromUrl() {
   const params = new URLSearchParams(location.search);
   const q = params.get("mode");
-  if (q === "all" || q === "vault") return q;
+  const alias = { vault: "morph" };
+  const norm = (v) => alias[v] || v;
+  if (q === "all" || q === "reveal" || q === "morph" || q === "vault") return norm(q);
   const hash = location.hash.replace(/^#/, "");
   if (hash.startsWith("mode=")) {
     const v = hash.slice(5);
-    if (v === "all" || v === "vault") return v;
+    if (v === "all" || v === "reveal" || v === "morph" || v === "vault") return norm(v);
   }
-  return "vault";
+  return "reveal";
 }
 
 function setModeInUrl(mode) {
@@ -638,7 +649,8 @@ async function loadOverview() {
 }
 
 async function switchMode(mode) {
-  if (mode !== "vault" && mode !== "all") return;
+  if (mode === "vault") mode = "morph";
+  if (mode !== "reveal" && mode !== "morph" && mode !== "all") return;
   if (mode === currentMode && overviewCache) return;
   currentMode = mode;
   setModeInUrl(mode);

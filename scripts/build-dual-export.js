@@ -378,18 +378,64 @@ async function main() {
   console.log("mode all", allRows.length, allRows.reduce((s, m) => s + m.amt, 0));
   console.log("mode vault", vaultRows.length, vaultApplied.minted, "excludedOverMax", vaultApplied.excluded.length);
 
+  const REVEAL_RULE_TEXT =
+    "提交-揭示：铸造落在原生 P2WSH；首次花费须在 witness 揭开 redeem script。匹配 Espresso PQSB 官方 SegWit 布局（p2wsh-pins / p2wsh-nopins / p2wsh-first 等）→ 已确认有效；其他脚本 → 作废；尚未花费 → 薛定谔/待揭示。同一地址一旦有任一 UTXO 揭开，同脚本地址上其余铸造一并定性。供应只计已确认有效。";
+
+  const revealPath = path.join(ROOT, "data", "reveal-status.json");
+  if (!existsSync(revealPath)) {
+    throw new Error("missing data/reveal-status.json — run scripts/classify-reveal.py first");
+  }
+  const reveal = JSON.parse(readFileSync(revealPath, "utf8"));
+  const revealOf = (id) => reveal.inscriptions?.[id]?.status || "not_p2wsh";
+
+  const confirmedRows = [];
+  const burnedRows = [];
+  const schrodingerRows = [];
+  for (const row of rows) {
+    const st = revealOf(row.id);
+    row.revealStatus = st;
+    if (st === "confirmed") confirmedRows.push(row);
+    else if (st === "burned") burnedRows.push(row);
+    else if (st === "schrodinger") schrodingerRows.push(row);
+  }
+  confirmedRows.sort(cmpMint);
+  const revealCap = applyMax(confirmedRows);
+  const revealRows = revealCap.kept.map(toDbMint);
+  const revealExcluded = [
+    ...burnedRows.map((r) => ({ id: r.id, reason: "揭示脚本非官方 PQSB 模板（作废）", height: r.height ?? null })),
+    ...schrodingerRows.map((r) => ({ id: r.id, reason: "尚未花费：薛定谔/待揭示，不计入已确认供应", height: r.height ?? null })),
+    ...revealCap.excluded,
+    ...rows.filter((r) => revealOf(r.id) === "not_p2wsh").map((r) => ({ id: r.id, reason: "非原生 P2WSH 接收", height: r.height ?? null })),
+  ];
+
   const modes = {
+    reveal: {
+      id: "reveal",
+      label: "PQSB 揭示确认（默认）",
+      shortLabel: "揭示确认",
+      description: "按部署者 CryptoPoltr 的提交-揭示规则：已确认有效 / 作废 / 待揭示三档；供应只计已确认有效。",
+      rule: REVEAL_RULE_TEXT,
+      default: true,
+    },
+    morph: {
+      id: "morph",
+      label: "金库形态预统计",
+      shortLabel: "形态预统计",
+      description: "未揭示前的形态预统计：原生 P2WSH 且每地址仅一个铸造 UTXO（同 UTXO 多铭文计入）。不是最终确认。",
+      rule: VAULT_RULE_TEXT,
+      default: false,
+    },
     vault: {
       id: "vault",
-      label: "PQSB 金库口径（部署者）",
-      shortLabel: "PQSB 金库",
-      description: "只统计铸造时落在一次性 P2WSH 金库形态输出上的规范 qntm mint（每地址仅一个铸造 UTXO；同 UTXO 多铭文计入）。这是部署者 CryptoPoltr 所说的抗量子同质化口径。",
+      label: "金库形态预统计",
+      shortLabel: "形态预统计",
+      description: "兼容旧链接：同 morph。",
       rule: VAULT_RULE_TEXT,
-      default: true,
+      default: false,
     },
     all: {
       id: "all",
-      label: "全部规范 mint（原口径）",
+      label: "全部规范 mint",
       shortLabel: "全部规范 mint",
       description: "只要铭文 JSON 规范且未超 max 即计入，不区分接收地址是否为金库。",
       rule: "单一 JSON：p=qbrc-20、op=mint、tick=qntm、amt 为正整数且 ≤ 1000；按区块/铭文顺序累计到 max。",
@@ -397,22 +443,35 @@ async function main() {
     },
   };
 
-  const vaultMintedAmt = vaultRows.reduce((s, r) => s + r.amt, 0);
-  const vaultOpen = vaultMintedAmt < PROTOCOL.max;
-  const scanMessage = vaultOpen
-    ? "金库口径尚未满额：本站约每 5 分钟扫一次链上新块，并同时更新两种口径。"
-    : "金库口径已满额：已停止为供应扫新铸造；持有人核对停在满额时高度。";
+  const revealMintedAmt = revealRows.reduce((s, r) => s + r.amt, 0);
+  const revealOpen = revealMintedAmt < PROTOCOL.max;
+  const scanMessage = revealOpen
+    ? "揭示确认口径尚未满额：本站约每 5 分钟扫一次链上新块，并更新各口径。"
+    : "揭示确认口径已满额：已停止为供应扫新铸造；持有人核对停在满额时高度。";
 
-  async function writeMode(modeId, mintRows, excluded) {
-    const modeMeta = { ...meta, modeId, frozen: !vaultOpen, liveScan: vaultOpen };
+  const revealStats = {
+    confirmedCount: reveal.counts?.confirmed ?? confirmedRows.length,
+    confirmedAmt: reveal.amounts?.confirmed ?? confirmedRows.reduce((s, r) => s + r.amt, 0),
+    burnedCount: reveal.counts?.burned ?? burnedRows.length,
+    burnedAmt: reveal.amounts?.burned ?? burnedRows.reduce((s, r) => s + r.amt, 0),
+    schrodingerCount: reveal.counts?.schrodinger ?? schrodingerRows.length,
+    schrodingerAmt: reveal.amounts?.schrodinger ?? schrodingerRows.reduce((s, r) => s + r.amt, 0),
+    catalogue: reveal.catalogueSegwit || [],
+    espressoTip: reveal.espressoTip ?? null,
+    samples: reveal.samples || [],
+  };
+
+  async function writeMode(modeId, mintRows, excluded, ruleText) {
+    const modeMeta = { ...meta, modeId, frozen: !revealOpen, liveScan: revealOpen };
     const fake = fakeLedger(mintRows, excluded, modeMeta);
     const overview = buildOverview(fake);
     overview.mode = modes[modeId];
     overview.modes = modes;
-    overview.vaultRule = VAULT_RULE_TEXT;
-    overview.frozen = !vaultOpen;
-    overview.liveScan = vaultOpen;
+    overview.vaultRule = ruleText;
+    overview.frozen = !revealOpen;
+    overview.liveScan = revealOpen;
     overview.message = scanMessage;
+    overview.revealStats = revealStats;
     const holders = buildHolders(fake);
     const funders = buildFunders(fake);
     const funderList = buildFunderList(fake);
@@ -448,20 +507,23 @@ async function main() {
   await writeFile(path.join(outDir, ".nojekyll"), "");
   await writeFile(
     path.join(outDir, "data", "modes.json"),
-    `${JSON.stringify({ defaultMode: "vault", modes, vaultRule: VAULT_RULE_TEXT, frozen: !vaultOpen, liveScan: vaultOpen }, null, 2)}\n`,
+    `${JSON.stringify({ defaultMode: "reveal", modes, vaultRule: REVEAL_RULE_TEXT, revealRule: REVEAL_RULE_TEXT, morphRule: VAULT_RULE_TEXT, frozen: !revealOpen, liveScan: revealOpen, revealStats }, null, 2)}\n`,
   );
 
   const summary = {
-    vault: await writeMode("vault", vaultRows, vaultExcluded),
-    all: await writeMode("all", allRows, db.excluded),
+    reveal: await writeMode("reveal", revealRows, revealExcluded, REVEAL_RULE_TEXT),
+    morph: await writeMode("morph", vaultRows, vaultExcluded, VAULT_RULE_TEXT),
+    vault: await writeMode("vault", vaultRows, vaultExcluded, VAULT_RULE_TEXT),
+    all: await writeMode("all", allRows, db.excluded, modes.all.rule),
+    revealStats,
   };
 
-  // Compatibility copies: default (vault) also at data/*.json for old bookmarks
   for (const name of ["overview.json", "holders.json", "funders.json", "funder-list.json"]) {
-    await cp(path.join(outDir, "data", "modes", "vault", name), path.join(outDir, "data", name));
+    await cp(path.join(outDir, "data", "modes", "reveal", name), path.join(outDir, "data", name));
   }
 
   console.log(JSON.stringify(summary, null, 2));
+
 }
 
 const isDirect = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

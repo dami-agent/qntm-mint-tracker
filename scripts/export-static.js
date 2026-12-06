@@ -1,4 +1,4 @@
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROTOCOL, splitInscriptionId } from "../src/protocol.js";
@@ -191,8 +191,17 @@ export function buildFunderList(ledger) {
 
 export async function writeSite(outDir, overview, holders, funders, funderList) {
   await mkdir(path.join(outDir, "data"), { recursive: true });
+  const assetV = process.env.ASSET_VERSION || Date.now().toString(36);
   for (const name of ["index.html", "app.js", "styles.css"]) {
-    await cp(path.join(ROOT, "public", name), path.join(outDir, name));
+    const src = path.join(ROOT, "public", name);
+    const dest = path.join(outDir, name);
+    if (name === "index.html") {
+      let html = await readFile(src, "utf8");
+      html = html.replace(/(styles\.css|app\.js)(\?v=[^"']*)?/g, `$1?v=${assetV}`);
+      await writeFile(dest, html);
+    } else {
+      await cp(src, dest);
+    }
   }
   await writeFile(path.join(outDir, "data", "overview.json"), `${JSON.stringify(overview)}\n`);
   await writeFile(path.join(outDir, "data", "holders.json"), `${JSON.stringify(holders)}\n`);

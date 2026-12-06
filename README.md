@@ -14,6 +14,8 @@
 
 首次启用 Pages：仓库 Settings → Pages → Source 选 **Deploy from a branch**，Branch 选 **`gh-pages` / `/ (root)`**，保存。
 
+定时扫链工作流文件在 `docs/pages.workflow.yml`。把该文件复制为 `.github/workflows/pages.yml` 并提交后，Actions 才会按约 5 分钟跑一轮（需要仓库允许 Actions，且用来推送的 token 需有 `workflow` 权限才能直接写 `.github/workflows/`）。
+
 ## 本地只读服务（可选）
 
 ```bash

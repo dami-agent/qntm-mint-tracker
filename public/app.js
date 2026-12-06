@@ -78,7 +78,9 @@ function renderOverview(data) {
     : "持有人快照时间未知";
   const snapHeight = range.holderSnapshotHeight || data.scannedHeight;
   const snapTime = range.holderSnapshotTime || data.lastBlockTimeText || "—";
-  index.textContent = `这是冻结快照，不是实时更新。有效铸造按铭文在区块顺序计入，区间为部署区块 ${fmt.format(range.deployHeight || 978866)} 到满额区块 ${fmt.format(range.capHeight || 978978)}；不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海），以便查询当时的当前持有地址。${holderWhen}。不再每 5 分钟扫链。${data.message || ""}`;
+  const stale = !data.message || /正在启动索引|正在扫描|正在解析|正在核对/.test(data.message);
+  const extra = !stale && data.message ? data.message : "";
+  index.textContent = `这是冻结快照，不是实时更新。有效铸造按铭文在区块顺序计入，区间为部署区块 ${fmt.format(range.deployHeight || 978866)} 到满额区块 ${fmt.format(range.capHeight || 978978)}；不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海），以便查询当时的当前持有地址。${holderWhen}。不再每 5 分钟扫链。${extra}`;
   hero.append(index);
   if (data.error) hero.append(el("p", "err", data.error));
 
@@ -372,12 +374,177 @@ function lookupAddress(address, holders, funders, overview) {
   };
 }
 
+const LIST_PAGE = 25;
+let funderListCache = null;
+let funderListPromise = null;
+let listPage = 0;
+let listFilter = "";
+let listHighlight = null;
+
+async function loadFunderList() {
+  if (funderListCache) return funderListCache;
+  if (!funderListPromise) {
+    funderListPromise = fetch("data/funder-list.json", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("付款地址列表读取失败");
+        funderListCache = await response.json();
+        return funderListCache;
+      })
+      .catch((error) => {
+        funderListPromise = null;
+        throw error;
+      });
+  }
+  return funderListPromise;
+}
+
+function filteredFunderRows(list) {
+  const rows = list.rows || [];
+  const q = listFilter.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter((row) => row.address.toLowerCase().includes(q));
+}
+
+function renderFunderList() {
+  const box = document.querySelector("#holder-list-body");
+  if (!box) return;
+  if (!funderListCache) return;
+  const all = funderListCache.rows || [];
+  const rows = filteredFunderRows(funderListCache);
+  const pages = Math.max(1, Math.ceil(rows.length / LIST_PAGE));
+  if (listHighlight) {
+    const idx = rows.findIndex((row) => row.address === listHighlight);
+    if (idx >= 0) listPage = Math.floor(idx / LIST_PAGE);
+  }
+  listPage = Math.min(Math.max(0, listPage), pages - 1);
+  const slice = rows.slice(listPage * LIST_PAGE, listPage * LIST_PAGE + LIST_PAGE);
+
+  box.replaceChildren();
+  const tools = el("div", "list-tools");
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.placeholder = "在列表里筛选付款地址…";
+  filter.value = listFilter;
+  filter.setAttribute("aria-label", "筛选付款地址");
+  filter.addEventListener("input", () => {
+    const start = filter.selectionStart;
+    const end = filter.selectionEnd;
+    listFilter = filter.value;
+    listPage = 0;
+    renderFunderList();
+    const again = document.querySelector(".list-tools input");
+    if (again) {
+      again.focus();
+      const max = again.value.length;
+      again.setSelectionRange(Math.min(start, max), Math.min(end, max));
+    }
+  });
+  tools.append(filter);
+  box.append(tools);
+
+  const summary = el("p", "summary");
+  const unattr = funderListCache.unattributedCount
+    ? `另有 ${fmt.format(funderListCache.unattributedCount)} 笔、共 ${fmt.format(funderListCache.unattributedAmt)} qntm 无法唯一归因到付款地址，没有进入本表。`
+    : "";
+  summary.textContent = listFilter
+    ? `共 ${fmt.format(all.length)} 个付款地址，筛选后 ${fmt.format(rows.length)} 个。${unattr}`
+    : `共 ${fmt.format(all.length)} 个付款地址，按合并余额从高到低排列。${unattr}`;
+  box.append(summary);
+
+  if (!rows.length) {
+    box.append(el("div", "empty", "没有符合条件的付款地址。"));
+    return;
+  }
+
+  const wrap = el("div", "table-wrap");
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const name of ["付款地址", "合并余额（qntm）", "有效 mint", "独立地址"]) {
+    hr.append(el("th", null, name));
+  }
+  thead.append(hr);
+  table.append(thead);
+  const tbody = document.createElement("tbody");
+  for (const row of slice) {
+    const tr = document.createElement("tr");
+    if (row.address === listHighlight) tr.className = "is-current";
+    tr.tabIndex = 0;
+    tr.addEventListener("click", () => selectFunder(row.address));
+    tr.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectFunder(row.address);
+      }
+    });
+    const addr = el("td", "addr", row.address);
+    tr.append(addr);
+    tr.append(el("td", "amt", fmt.format(row.balance)));
+    tr.append(el("td", "amt", fmt.format(row.count)));
+    tr.append(el("td", "amt", fmt.format(row.destinationCount)));
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  wrap.append(table);
+  box.append(wrap);
+
+  if (pages > 1) {
+    const pager = el("div", "pager");
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.textContent = "上一页";
+    prev.disabled = listPage === 0;
+    prev.addEventListener("click", () => { listPage -= 1; renderFunderList(); });
+    const next = document.createElement("button");
+    next.type = "button";
+    next.textContent = "下一页";
+    next.disabled = listPage >= pages - 1;
+    next.addEventListener("click", () => { listPage += 1; renderFunderList(); });
+    pager.append(prev);
+    for (let i = 0; i < pages; i += 1) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = String(i + 1);
+      btn.disabled = i === listPage;
+      btn.addEventListener("click", () => { listPage = i; renderFunderList(); });
+      pager.append(btn);
+    }
+    pager.append(el("span", null, `${listPage + 1} / ${pages}`), next);
+    box.append(pager);
+  }
+
+  if (listHighlight) {
+    const current = box.querySelector("tr.is-current");
+    if (current) current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+function selectFunder(address) {
+  listHighlight = address;
+  input.value = address;
+  form.requestSubmit();
+  document.querySelector("#result")?.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function revealFunderInList(address) {
+  if (!funderListCache) return;
+  const exists = (funderListCache.rows || []).some((row) => row.address === address);
+  if (!exists) {
+    listHighlight = null;
+    renderFunderList();
+    return;
+  }
+  listHighlight = address;
+  listFilter = "";
+  renderFunderList();
+}
+
 async function loadOverview() {
   const response = await fetch("data/overview.json", { cache: "no-store" });
   if (!response.ok) throw new Error("概览读取失败");
   overviewCache = await response.json();
   renderOverview(overviewCache);
-  Promise.all([loadHolders(), loadFunders()]).catch(() => {});
+  Promise.all([loadHolders(), loadFunders(), loadFunderList().then(renderFunderList)]).catch(() => {});
 }
 
 form.addEventListener("submit", async (event) => {
@@ -399,6 +566,9 @@ form.addEventListener("submit", async (event) => {
     url.searchParams.set("address", data.address);
     history.replaceState(null, "", url);
     renderResult(data);
+    if (data.fundedCount || (funderListCache && (funderListCache.rows || []).some((row) => row.address === data.address))) {
+      revealFunderInList(data.address);
+    }
   } catch {
     result.replaceChildren(el("div", "err", "查询失败，请再试一次。"));
   } finally {

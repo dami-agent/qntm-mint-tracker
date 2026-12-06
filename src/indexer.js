@@ -547,7 +547,7 @@ export async function openLedger(options = {}) {
       addressReady: state.addressReady,
       txDone: state.txDone,
       txTotal: state.txTotal,
-      message: state.message,
+      message: PROTOCOL.frozen ? "冻结快照：不再扫新块。" : state.message,
       error: state.error,
       excludedCount: db.excluded.length,
       excluded: db.excluded.slice(0, 12),

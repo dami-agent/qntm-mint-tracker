@@ -9,6 +9,7 @@ import { locateInscriptions, nextSatpoint } from "../src/sat.js";
 import { formatShanghai } from "../src/time.js";
 import { classifyContent } from "../src/validate.js";
 import { funderFromPreviousTxs, previousTxidsOf } from "../src/funder.js";
+import { buildFunderList } from "../scripts/export-static.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reveal = JSON.parse(readFileSync(path.join(root, "test/fixtures/reveal-4.json"), "utf8"));
@@ -155,4 +156,30 @@ test("previous txids are unique and ordered", () => {
     }),
     ["aa", "bb"],
   );
+});
+
+
+test("funder list sorts by merged balance then address and skips unattributed", () => {
+  const ledger = {
+    state: {
+      db: {
+        mints: {
+          a: { id: "a", amt: 1000, funder: "bc1qbbb", ownerKind: "current", owner: "bc1qdest1" },
+          b: { id: "b", amt: 2000, funder: "bc1qaaa", ownerKind: "current", owner: "bc1qdest2" },
+          c: { id: "c", amt: 2000, funder: "bc1qaaa", ownerKind: "current", owner: "bc1qdest3" },
+          d: { id: "d", amt: 1000, funder: null, ownerKind: "current", owner: "bc1qstranger" },
+        },
+      },
+    },
+  };
+  const { rows, unattributedCount, unattributedAmt } = buildFunderList(ledger);
+  assert.deepEqual(
+    rows.map((row) => [row.address, row.balance, row.count, row.destinationCount]),
+    [
+      ["bc1qaaa", 4000, 2, 2],
+      ["bc1qbbb", 1000, 1, 1],
+    ],
+  );
+  assert.equal(unattributedCount, 1);
+  assert.equal(unattributedAmt, 1000);
 });

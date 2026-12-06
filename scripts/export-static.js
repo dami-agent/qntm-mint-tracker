@@ -154,7 +154,42 @@ export function buildFunders(ledger) {
   return out;
 }
 
-export async function writeSite(outDir, overview, holders, funders) {
+export function buildFunderList(ledger) {
+  const map = Object.create(null);
+  let unattributedCount = 0;
+  let unattributedAmt = 0;
+  for (const mint of Object.values(ledger.state.db.mints)) {
+    if (!mint.funder) {
+      unattributedCount += 1;
+      unattributedAmt += mint.amt;
+      continue;
+    }
+    if (mint.ownerKind !== "current" || !mint.owner) continue;
+    if (!map[mint.funder]) {
+      map[mint.funder] = {
+        address: mint.funder,
+        balance: 0,
+        count: 0,
+        destinations: new Set(),
+      };
+    }
+    const entry = map[mint.funder];
+    entry.balance += mint.amt;
+    entry.count += 1;
+    entry.destinations.add(mint.owner);
+  }
+  const rows = Object.values(map)
+    .map((entry) => ({
+      address: entry.address,
+      balance: entry.balance,
+      count: entry.count,
+      destinationCount: entry.destinations.size,
+    }))
+    .sort((a, b) => b.balance - a.balance || a.address.localeCompare(b.address));
+  return { rows, unattributedCount, unattributedAmt };
+}
+
+export async function writeSite(outDir, overview, holders, funders, funderList) {
   await mkdir(path.join(outDir, "data"), { recursive: true });
   for (const name of ["index.html", "app.js", "styles.css"]) {
     await cp(path.join(ROOT, "public", name), path.join(outDir, name));
@@ -162,6 +197,7 @@ export async function writeSite(outDir, overview, holders, funders) {
   await writeFile(path.join(outDir, "data", "overview.json"), `${JSON.stringify(overview)}\n`);
   await writeFile(path.join(outDir, "data", "holders.json"), `${JSON.stringify(holders)}\n`);
   await writeFile(path.join(outDir, "data", "funders.json"), `${JSON.stringify(funders)}\n`);
+  await writeFile(path.join(outDir, "data", "funder-list.json"), `${JSON.stringify(funderList)}\n`);
   await writeFile(path.join(outDir, ".nojekyll"), "");
 }
 
@@ -214,7 +250,13 @@ export async function exportStatic(ledger, outDir = path.join(ROOT, "site")) {
   overview.funderEnrich = enrich;
   const holders = buildHolders(ledger);
   const funders = buildFunders(ledger);
-  await writeSite(outDir, overview, holders, funders);
+  const funderList = buildFunderList(ledger);
+  overview.funderListCount = funderList.rows.length;
+  overview.unattributed = {
+    count: funderList.unattributedCount,
+    amt: funderList.unattributedAmt,
+  };
+  await writeSite(outDir, overview, holders, funders, funderList);
   return {
     outDir,
     overview: {
@@ -226,7 +268,8 @@ export async function exportStatic(ledger, outDir = path.join(ROOT, "site")) {
       addressReady: overview.addressReady,
       holdersUpdatedText: overview.holdersUpdatedText,
       holderAddresses: Object.keys(holders).length,
-      funderAddresses: Object.keys(funders).length,
+      funderAddresses: funderList.rows.length,
+      unattributed: overview.unattributed,
       funderTxDone: overview.funderTxDone,
       funderTxTotal: overview.funderTxTotal,
       funderEnrich: enrich,

@@ -7,7 +7,7 @@
 ## 公开站点（GitHub Pages）
 
 - 地址：<https://dami-agent.github.io/qntm-mint-tracker/>
-- 静态站：`overview.json` + `holders.json` + `funders.json`
+- 静态站：`overview.json` + `holders.json` + `funders.json` + `funder-list.json`
 - 代码侧已冻结：`PROTOCOL.frozen=true`，即使旧的 Actions 定时还在，也只重导出快照、**不再扫新块**。
 - 目标工作流（仅 `workflow_dispatch`、无 cron）写在 `docs/pages.workflow.yml`；更新 `.github/workflows/pages.yml` 需要带 `workflow` 权限的 token，当前推送账号没有该权限时请稍后在 GitHub 界面用该文件覆盖。
 
@@ -35,4 +35,5 @@ node src/server.js              # 可选本机只读，默认 127.0.0.1:8787
 ## 地址查询
 
 - **当前持有人**：快照时铭文所在、尚未被确认花费的输出地址。
-- **付款地址**：mint 交易输入若能唯一归因到某一付款交易的付款人，则合并这些目前落在其他独立地址上的有效 mint；混合多人、无法唯一归因的不合并。
+- **付款地址**：mint 交易输入若能唯一归因到某一付款交易的付款人，则合并这些目前落在独立地址上的有效 mint；混合多人、无法唯一归因的不合并。
+- 页面上有一份按付款地址合并的持有人列表（按余额降序，分页），可先在列表里找钱包再点进去看详情。

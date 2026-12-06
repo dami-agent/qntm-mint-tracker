@@ -39,6 +39,12 @@
       <div id="result"></div>
     </section>
 
+    <section class="holder-list" id="holder-list">
+      <h2>按付款地址列出的持有人</h2>
+      <p class="hint">这里按付款地址合并余额，不是把那些独立的 mint / 保险库地址逐条当成持有人。余额是该付款资助打出、且归因明确的有效 mint 的当前数量。可先在列表里找钱包，点击一行即查询详情。每页 25 条。</p>
+      <div id="holder-list-body"><p class="loading">正在读取付款地址列表…</p></div>
+    </section>
+
     <section class="notes" id="notes"></section>
   </main>
   <script src="app.js"></script>

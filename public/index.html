@@ -17,9 +17,9 @@
       <div>
         <p class="eyebrow">个人临时账本 · 只读 · 非官方</p>
         <h1>qntm 铸造账本</h1>
-        <p class="lede">按 Bitcoin 链上铭文正文统计的 qbrc-20 <strong>qntm</strong> <strong>冻结快照</strong>：写清从部署到满额的区块区间，支持两种统计口径（默认 PQSB 金库 / 可切换全部规范 mint），并保留地址与付款地址查询。不连接钱包，也不能在这里铸造或交易，也不会再实时扫链。</p>
+        <p class="lede">按 Bitcoin 链上铭文正文统计的 qbrc-20 <strong>qntm</strong> 铸造进度：支持两种统计口径（默认 PQSB 金库 / 可切换全部规范 mint）。金库口径未满时约每 5 分钟扫一次链并更新；原口径已满额封顶。保留地址与付款地址查询。不连接钱包，也不能在这里铸造或交易。</p>
       </div>
-      <div class="seal" aria-hidden="true">冻结</div>
+      <div class="seal" id="seal" aria-hidden="true">扫链</div>
     </header>
 
     <section class="mode-bar" id="mode-bar" aria-label="统计口径">

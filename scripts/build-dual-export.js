@@ -82,7 +82,7 @@ function fakeLedger(mints, excluded, meta) {
     addressReady: true,
     txDone: 1,
     txTotal: 1,
-    message: PROTOCOL.frozen ? "冻结快照：不再扫新块。" : "",
+    message: "",
     error: null,
     nextCycleAt: null,
   };
@@ -126,8 +126,9 @@ function fakeLedger(mints, excluded, meta) {
         excludedCount: excluded.length,
         excluded: excluded.slice(0, 12),
         pendingSpendCount: mints.filter((m) => m.pendingSpend).length,
-        frozen: true,
-        frozenLabel: "冻结快照",
+        frozen: Boolean(meta.frozen),
+        frozenLabel: meta.frozen ? "冻结快照" : null,
+        liveScan: Boolean(meta.liveScan),
         funderTxDone: mints.filter((m) => "funder" in m).length,
         funderTxTotal: new Set(mints.map((m) => splitInscriptionId(m.id)?.txid).filter(Boolean)).size,
         capReached: meta.modeId === "all"
@@ -154,24 +155,18 @@ function fakeLedger(mints, excluded, meta) {
                 firstMintHeight: first?.height ?? null,
                 firstMintTime: first ? formatShanghai(first.ts) : null,
               }
-            : {
-                height: null,
-                time: null,
-                beforeAmt: null,
-                includedInBlock: null,
-                excludedSameBlock: null,
-                deployHeight: PROTOCOL.deployHeight,
-                deployTime: PROTOCOL.deployTime,
-                firstMintHeight: first?.height ?? PROTOCOL.firstMintHeight,
-                firstMintTime: first ? formatShanghai(first.ts) : PROTOCOL.firstMintTime,
-              },
+            : null,
         indexRange: {
-          deployHeight: 978866,
-          deployTime: "2026-12-05 17:56:02",
+          deployHeight: PROTOCOL.deployHeight,
+          deployTime: PROTOCOL.deployTime,
           firstMintHeight: first?.height ?? PROTOCOL.firstMintHeight,
           firstMintTime: first ? formatShanghai(first.ts) : PROTOCOL.firstMintTime,
-          capHeight: minted >= PROTOCOL.max ? last?.height ?? null : null,
-          capTime: minted >= PROTOCOL.max && last ? formatShanghai(last.ts) : null,
+          capHeight: meta.modeId === "all"
+            ? 978978
+            : (minted >= PROTOCOL.max ? last?.height ?? null : null),
+          capTime: meta.modeId === "all"
+            ? "2026-12-06 13:59:15"
+            : (minted >= PROTOCOL.max && last ? formatShanghai(last.ts) : null),
           holderSnapshotHeight: db.scannedHeight,
           holderSnapshotTime: formatShanghai(db.lastBlockTime),
           modeEndHeight: last?.height ?? null,
@@ -401,15 +396,22 @@ async function main() {
     },
   };
 
+  const vaultMintedAmt = vaultRows.reduce((s, r) => s + r.amt, 0);
+  const vaultOpen = vaultMintedAmt < PROTOCOL.max;
+  const scanMessage = vaultOpen
+    ? "金库口径尚未满额：本站约每 5 分钟扫一次链上新块，并同时更新两种口径。"
+    : "金库口径已满额：已停止为供应扫新铸造；持有人核对停在满额时高度。";
+
   async function writeMode(modeId, mintRows, excluded) {
-    const modeMeta = { ...meta, modeId };
+    const modeMeta = { ...meta, modeId, frozen: !vaultOpen, liveScan: vaultOpen };
     const fake = fakeLedger(mintRows, excluded, modeMeta);
     const overview = buildOverview(fake);
     overview.mode = modes[modeId];
     overview.modes = modes;
     overview.vaultRule = VAULT_RULE_TEXT;
-    overview.frozen = true;
-    overview.message = "冻结快照：不再扫新块。";
+    overview.frozen = !vaultOpen;
+    overview.liveScan = vaultOpen;
+    overview.message = scanMessage;
     const holders = buildHolders(fake);
     const funders = buildFunders(fake);
     const funderList = buildFunderList(fake);
@@ -445,7 +447,7 @@ async function main() {
   await writeFile(path.join(outDir, ".nojekyll"), "");
   await writeFile(
     path.join(outDir, "data", "modes.json"),
-    `${JSON.stringify({ defaultMode: "vault", modes, vaultRule: VAULT_RULE_TEXT, frozen: true }, null, 2)}\n`,
+    `${JSON.stringify({ defaultMode: "vault", modes, vaultRule: VAULT_RULE_TEXT, frozen: !vaultOpen, liveScan: vaultOpen }, null, 2)}\n`,
   );
 
   const summary = {

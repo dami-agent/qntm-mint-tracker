@@ -19,10 +19,14 @@ export const PROTOCOL = {
   checkpointHeight: 978970,
   checkpointTime: "2026-12-06 12:28:53",
   cycleMs: 5 * 60 * 1000,
-  /** Supply capped; do not scan new blocks or arm recurring cycles. */
-  frozen: true,
+  /**
+   * When false, Actions/local scan-once keeps reading new blocks about every 5 minutes
+   * until the PQSB-vault mode supply reaches max. The all-valid-mint mode stays capped.
+   */
+  frozen: false,
+  /** Keep scanning new blocks while vault-mode supply is below max. */
+  scanWhileVaultOpen: true,
 };
-
 
 export function splitInscriptionId(id) {
   const match = /^([0-9a-f]{64})i(\d+)$/.exec(id);

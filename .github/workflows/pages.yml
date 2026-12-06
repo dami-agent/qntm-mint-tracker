@@ -1,0 +1,99 @@
+name: Update GitHub Pages ledger
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "public/**"
+      - "data/seed.json"
+      - ".github/workflows/pages.yml"
+      - "package.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qntm-static-scan
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Restore indexer state from data branch
+        run: |
+          set -euo pipefail
+          mkdir -p data
+          if git fetch --depth 1 origin data; then
+            if git show origin/data:db.json.gz > /tmp/db.json.gz 2>/dev/null; then
+              gzip -dc /tmp/db.json.gz > data/db.json
+              echo "Restored data/db.json from origin/data (gzip)"
+            elif git show origin/data:db.json > data/db.json 2>/dev/null; then
+              echo "Restored data/db.json from origin/data"
+            else
+              echo "data branch has no db snapshot yet"
+            fi
+            if git show origin/data:status.json > data/status.json 2>/dev/null; then
+              echo "Restored data/status.json"
+            fi
+          else
+            echo "No data branch yet; will start from seed/checkpoint"
+          fi
+          if [ -f data/db.json ]; then
+            python3 - <<'PY'
+          import json
+          db=json.load(open('data/db.json'))
+          print(f"state scannedHeight={db.get('scannedHeight')} mints={len(db.get('mints') or {})}")
+          PY
+          fi
+
+      - name: Scan once and export static site
+        id: scan
+        run: node scripts/scan-once.js
+        env:
+          SITE_DIR: ${{ github.workspace }}/site
+
+      - name: Persist indexer state to data branch
+        if: always() && hashFiles('data/db.json') != ''
+        run: |
+          set -euo pipefail
+          gzip -9c data/db.json > "$RUNNER_TEMP/db.json.gz"
+          WORK="$RUNNER_TEMP/data-branch"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cp "$RUNNER_TEMP/db.json.gz" "$WORK/db.json.gz"
+          if [ -f data/status.json ]; then
+            cp data/status.json "$WORK/status.json"
+          fi
+          cd "$WORK"
+          git init -q
+          git checkout -b data
+          git add db.json.gz
+          if [ -f status.json ]; then git add status.json; fi
+          git -c user.name="qntm-bot" -c user.email="qntm-bot@users.noreply.github.com" commit -q -m "indexer state $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:data
+
+      - name: Deploy site to gh-pages
+        if: hashFiles('site/index.html') != '' && hashFiles('site/data/overview.json') != ''
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: site
+          clean: true
+          single-commit: true
+          git-config-name: qntm-bot
+          git-config-email: qntm-bot@users.noreply.github.com

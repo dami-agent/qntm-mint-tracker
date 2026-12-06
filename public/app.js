@@ -61,7 +61,7 @@ function renderOverview(data) {
   const holderWhen = data.holdersUpdatedText
     ? `持有人核对于 ${data.holdersUpdatedText}（上海）`
     : "持有人全量核对尚未完成";
-  index.textContent = `已扫描至区块 ${fmt.format(data.scannedHeight)}（区块时间 ${data.lastBlockTimeText || "—"}，上海）。链尖 ${fmt.format(data.chainTip)}。${holderWhen}。每 5 分钟只检查这个高度之后的新区块，并重新核对当前持有人。${data.message || ""}`;
+  index.textContent = `已扫描至区块 ${fmt.format(data.scannedHeight)}（区块时间 ${data.lastBlockTimeText || "—"}，上海）。链尖 ${fmt.format(data.chainTip)}。${holderWhen}。大约每 5 分钟由 GitHub Actions 增量扫描这个高度之后的新区块，并重新核对当前持有人，再写成静态数据发布。${data.message || ""}`;
   hero.append(index);
   if (data.error) hero.append(el("p", "err", data.error));
 
@@ -70,7 +70,7 @@ function renderOverview(data) {
   const left = el("div");
   left.append(el("h2", null, "这份账怎么算"));
   left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。"));
-  left.append(el("p", null, `基准快照扫到区块 978969（截止 ${data.baselineCutoff}，上海），并已继续扫到区块 ${fmt.format(data.checkpointHeight)}（${data.checkpointTime}）。之后每 5 分钟只拉取更高的已确认区块，不重扫更早的区块。`));
+  left.append(el("p", null, `基准快照扫到区块 978969（截止 ${data.baselineCutoff}，上海），并已继续扫到区块 ${fmt.format(data.checkpointHeight)}（${data.checkpointTime}）。之后由定时任务大约每 5 分钟只拉取更高的已确认区块，不重扫更早的区块，并把结果写成静态数据。`));
   left.append(el("p", null, "地址余额按当前持有人计算，不是只记第一次接收。每一轮都会查看铭文所在的输出有没有被确认花费：没花掉，地址不变；已经转出，就从旧地址减掉，加到新的当前持有人。页面上的核对时间是最近一轮完整跑完的时间（上海）。"));
 
   const right = el("div");
@@ -210,10 +210,86 @@ function renderResult(data) {
   }
 }
 
+let overviewCache = null;
+let holdersCache = null;
+let holdersPromise = null;
+
+function normalizeClientAddress(input) {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > 90) return null;
+  if (/^bc1/i.test(trimmed)) return trimmed.toLowerCase();
+  if (/^[13][1-9A-HJ-NP-Za-km-z]{24,33}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+async function loadHolders() {
+  if (holdersCache) return holdersCache;
+  if (!holdersPromise) {
+    holdersPromise = fetch("data/holders.json", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("持有人索引读取失败");
+        holdersCache = await response.json();
+        return holdersCache;
+      })
+      .catch((error) => {
+        holdersPromise = null;
+        throw error;
+      });
+  }
+  return holdersPromise;
+}
+
+function lookupAddress(address, holders, overview) {
+  const row = holders[address];
+  if (!row) {
+    return {
+      address,
+      partial: !overview.addressReady,
+      ownership: "current",
+      ownershipLabel: "当前持有人",
+      balance: 0,
+      count: 0,
+      inscriptions: [],
+      transferredAway: 0,
+      transferred: [],
+      unresolvedHere: 0,
+      holdersUpdatedAt: overview.holdersUpdatedAt || null,
+      holdersUpdatedText: overview.holdersUpdatedText || null,
+      scannedHeight: overview.scannedHeight,
+      lastBlockTimeText: overview.lastBlockTimeText,
+      message: overview.addressReady
+        ? "这个地址在目前已索引的有效 qntm mint 里没有余额。"
+        : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`,
+    };
+  }
+  return {
+    address,
+    partial: !overview.addressReady,
+    ownership: "current",
+    ownershipLabel: "当前持有人",
+    balance: row.balance,
+    count: row.count,
+    inscriptions: row.inscriptions || [],
+    transferredAway: row.transferredAway || 0,
+    transferred: row.transferred || [],
+    unresolvedHere: row.unresolvedHere || 0,
+    holdersUpdatedAt: overview.holdersUpdatedAt || null,
+    holdersUpdatedText: overview.holdersUpdatedText || null,
+    scannedHeight: overview.scannedHeight,
+    lastBlockTimeText: overview.lastBlockTimeText,
+    message: overview.addressReady
+      ? "余额是这些有效 mint 铭文的 amt 之和，按最近一轮核对的当前持有人计算。当前持有人是铭文所在、且链上尚未被确认花费的输出地址。若这一轮发现输出已被花费，余额会从旧地址去掉，记到新地址。"
+      : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`,
+  };
+}
+
 async function loadOverview() {
-  const response = await fetch("/api/overview");
+  const response = await fetch("data/overview.json", { cache: "no-store" });
   if (!response.ok) throw new Error("概览读取失败");
-  renderOverview(await response.json());
+  overviewCache = await response.json();
+  renderOverview(overviewCache);
+  loadHolders().catch(() => {});
 }
 
 form.addEventListener("submit", async (event) => {
@@ -223,12 +299,14 @@ form.addEventListener("submit", async (event) => {
   button.disabled = true;
   result.replaceChildren(el("p", null, "正在查询…"));
   try {
-    const response = await fetch(`/api/address?address=${encodeURIComponent(input.value)}`);
-    const data = await response.json();
-    if (!response.ok) {
-      result.replaceChildren(el("div", "err", data.error || "查询失败"));
+    const address = normalizeClientAddress(input.value);
+    if (!address) {
+      result.replaceChildren(el("div", "err", "请输入主网 Bitcoin 地址：bc1（原生隔离见证或 Taproot）、1 开头或 3 开头。"));
       return;
     }
+    if (!overviewCache) await loadOverview();
+    const holders = await loadHolders();
+    const data = lookupAddress(address, holders, overviewCache);
     const url = new URL(location.href);
     url.searchParams.set("address", data.address);
     history.replaceState(null, "", url);
@@ -249,4 +327,4 @@ if (params.get("address")) {
 loadOverview().catch(() => {
   hero.replaceChildren(el("p", "err", "账本暂时读不出来。"));
 });
-setInterval(() => loadOverview().catch(() => {}), 15000);
+setInterval(() => loadOverview().catch(() => {}), 60000);

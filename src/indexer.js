@@ -39,7 +39,8 @@ function txidOf(id) {
   return splitInscriptionId(id)?.txid ?? null;
 }
 
-export async function openLedger() {
+export async function openLedger(options = {}) {
+  const autostart = options.autostart !== false;
   await mkdir(path.join(DATA, "cache"), { recursive: true });
   const seed = JSON.parse(await readFile(path.join(DATA, "seed.json"), "utf8"));
   const db = await loadJson(DB_PATH, emptyDb());
@@ -526,7 +527,28 @@ export async function openLedger() {
     };
   }
 
+  async function runOnce() {
+    if (ticking) throw new Error("cycle already running");
+    ticking = true;
+    try {
+      console.log("one-shot cycle start: new blocks after last height, then full holder refresh");
+      await scanNewBlocks();
+      await backfillAddresses();
+      if (state.addressReady) await refreshAllHolders();
+      else state.message = `区块已扫到 ${db.scannedHeight}，持有人索引 ${state.txDone}/${state.txTotal}`;
+      saving = saving.then(() => persist());
+      await saving;
+      console.log(`one-shot done scanned=${db.scannedHeight} blockTime=${formatShanghai(db.lastBlockTime)} holders=${db.holdersUpdatedAt || "not-yet"} ready=${state.addressReady}`);
+    } catch (error) {
+      state.error = error.message;
+      console.error(error);
+      throw error;
+    } finally {
+      ticking = false;
+    }
+  }
+
   recomputeReady();
-  loop();
-  return { state, lookup, publicStatus, flush: () => persist() };
+  if (autostart) loop();
+  return { state, lookup, publicStatus, flush: () => persist(), runOnce };
 }

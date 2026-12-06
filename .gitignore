@@ -1,7 +1,12 @@
 node_modules/
 data/cache/
+data/db.json
 data/db.json.tmp
+data/db.json.gz
+data/status.json
+site/
 logs/
 run/
 *.log
 .DS_Store
+.git-askpass.sh

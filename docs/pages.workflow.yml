@@ -1,30 +1,21 @@
-name: Update GitHub Pages ledger
+name: Publish frozen Pages snapshot
 
+# Supply is capped. No recurring scan. Manual dispatch only, to re-export
+# the frozen static site from the saved indexer state.
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "scripts/**"
-      - "public/**"
-      - "data/seed.json"
-      - ".github/workflows/pages.yml"
-      - "package.json"
 
 permissions:
   contents: write
 
 concurrency:
-  group: qntm-static-scan
+  group: qntm-static-frozen
   cancel-in-progress: false
 
 jobs:
-  update:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,7 +25,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Restore indexer state from data branch
+      - name: Restore frozen indexer state from data branch
         run: |
           set -euo pipefail
           mkdir -p data
@@ -46,46 +37,22 @@ jobs:
               echo "Restored data/db.json from origin/data"
             else
               echo "data branch has no db snapshot yet"
-            fi
-            if git show origin/data:status.json > data/status.json 2>/dev/null; then
-              echo "Restored data/status.json"
+              exit 1
             fi
           else
-            echo "No data branch yet; will start from seed/checkpoint"
+            echo "No data branch; cannot publish frozen snapshot"
+            exit 1
           fi
-          if [ -f data/db.json ]; then
-            python3 - <<'PY'
+          python3 - <<'PY'
           import json
           db=json.load(open('data/db.json'))
-          print(f"state scannedHeight={db.get('scannedHeight')} mints={len(db.get('mints') or {})}")
+          print(f"frozen state scannedHeight={db.get('scannedHeight')} mints={len(db.get('mints') or {})}")
           PY
-          fi
 
-      - name: Scan once and export static site
-        id: scan
-        run: node scripts/scan-once.js
+      - name: Export static site without scanning new blocks
+        run: node scripts/export-static.js
         env:
           SITE_DIR: ${{ github.workspace }}/site
-
-      - name: Persist indexer state to data branch
-        if: always() && hashFiles('data/db.json') != ''
-        run: |
-          set -euo pipefail
-          gzip -9c data/db.json > "$RUNNER_TEMP/db.json.gz"
-          WORK="$RUNNER_TEMP/data-branch"
-          rm -rf "$WORK"
-          mkdir -p "$WORK"
-          cp "$RUNNER_TEMP/db.json.gz" "$WORK/db.json.gz"
-          if [ -f data/status.json ]; then
-            cp data/status.json "$WORK/status.json"
-          fi
-          cd "$WORK"
-          git init -q
-          git checkout -b data
-          git add db.json.gz
-          if [ -f status.json ]; then git add status.json; fi
-          git -c user.name="qntm-bot" -c user.email="qntm-bot@users.noreply.github.com" commit -q -m "indexer state $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:data
 
       - name: Deploy site to gh-pages
         if: hashFiles('site/index.html') != '' && hashFiles('site/data/overview.json') != ''

@@ -554,6 +554,8 @@ export async function openLedger(options = {}) {
       pendingSpendCount: Object.values(db.mints).filter((mint) => mint.pendingSpend).length,
       funderTxDone: funderResolved.size,
       funderTxTotal: new Set(Object.keys(db.mints).map(txidOf).filter(Boolean)).size,
+      frozen: true,
+      frozenLabel: "冻结快照",
       capReached: {
         height: 978978,
         time: "2026-12-06 13:59:15",
@@ -564,6 +566,16 @@ export async function openLedger(options = {}) {
         deployTime: PROTOCOL.deployTime,
         firstMintHeight: PROTOCOL.firstMintHeight,
         firstMintTime: PROTOCOL.firstMintTime,
+      },
+      indexRange: {
+        deployHeight: 978866,
+        deployTime: "2026-12-05 17:56:02",
+        firstMintHeight: 978868,
+        firstMintTime: "2026-12-05 18:19:38",
+        capHeight: 978978,
+        capTime: "2026-12-06 13:59:15",
+        holderSnapshotHeight: db.scannedHeight,
+        holderSnapshotTime: formatShanghai(db.lastBlockTime),
       },
     };
   }
@@ -644,6 +656,11 @@ export async function openLedger(options = {}) {
     if (ticking) throw new Error("cycle already running");
     ticking = true;
     try {
+      if (PROTOCOL.frozen) {
+        console.log("one-shot skipped: PROTOCOL.frozen=true");
+        state.message = "冻结快照：不再扫新块";
+        return;
+      }
       console.log("one-shot cycle start: new blocks after last height, then full holder refresh");
       await scanNewBlocks();
       await backfillAddresses();
@@ -663,6 +680,10 @@ export async function openLedger(options = {}) {
   }
 
   recomputeReady();
-  if (autostart) loop();
+  if (autostart && !PROTOCOL.frozen) loop();
+  else if (autostart && PROTOCOL.frozen) {
+    state.message = "冻结快照：不再扫新块";
+    console.log("PROTOCOL.frozen=true: indexer autostart cycle disabled");
+  }
   return { state, lookup, publicStatus, flush: () => persist(), runOnce, backfillFunders };
 }

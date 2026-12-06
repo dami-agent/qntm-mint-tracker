@@ -119,3 +119,8 @@ ul { margin: 8px 0 0; padding-left: 18px; }
 .destinations { margin: 8px 0 14px; padding-left: 18px; color: var(--muted); }
 .destinations li { margin: 4px 0; word-break: break-all; }
 h4 { font-family: "Noto Serif SC", "Songti SC", serif; font-size: 18px; margin: 16px 0 6px; }
+
+.timeline { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--rule); }
+.timeline h3 { font-size: 18px; margin: 0 0 8px; }
+.timeline ul { margin: 0; padding-left: 18px; color: var(--muted); }
+.timeline li { margin: 4px 0; }

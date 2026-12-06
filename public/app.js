@@ -33,7 +33,7 @@ function renderOverview(data) {
   const minted = el("p", "minted");
   minted.append(document.createTextNode(fmt.format(data.minted)));
   minted.append(el("span", null, ` / ${fmt.format(data.max)}`));
-  const badge = el("div", data.stillMinting ? "badge" : "badge full", data.stillMinting ? "仍在铸造" : "已到上限");
+  const badge = el("div", "badge full", data.frozen ? "冻结快照 · 已满额" : (data.stillMinting ? "仍在铸造" : "已到上限"));
   figures.append(minted, badge);
   hero.append(figures);
 
@@ -43,12 +43,13 @@ function renderOverview(data) {
   bar.append(fill);
   hero.append(bar);
 
+  const range = data.indexRange || data.capReached || {};
   const stats = el("div", "stats");
   const cells = [
-    [`${data.progress.toFixed(2)}%`, "进度"],
+    [fmt.format(range.deployHeight || data.protocol.deployHeight), "部署区块"],
+    [fmt.format(range.firstMintHeight || data.protocol.firstMintHeight), "首铸区块"],
+    [fmt.format(range.capHeight || data.capReached?.height || 978978), "满额区块"],
     [fmt.format(data.count), "有效 mint 铭文"],
-    [fmt.format(data.remainingAmt), "剩余额度"],
-    [data.protocol.firstMintTime, "首次铸造（上海）"],
   ];
   for (const [value, label] of cells) {
     const stat = el("div", "stat");
@@ -57,11 +58,27 @@ function renderOverview(data) {
   }
   hero.append(stats);
 
+  const timeline = el("div", "timeline");
+  timeline.append(el("h3", null, "索引区间（上海时间）"));
+  const tl = document.createElement("ul");
+  for (const item of [
+    `部署：区块 ${fmt.format(range.deployHeight || 978866)}，${range.deployTime || data.protocol.deployTime || "2026-12-05 17:56:02"}`,
+    `首笔有效 mint：区块 ${fmt.format(range.firstMintHeight || 978868)}，${range.firstMintTime || data.protocol.firstMintTime || "2026-12-05 18:19:38"}`,
+    `有效铸造满额：区块 ${fmt.format(range.capHeight || 978978)}，${range.capTime || data.capReached?.time || "2026-12-06 13:59:15"}（达到 21,000,000）`,
+  ]) tl.append(el("li", null, item));
+  if (data.capReached) {
+    tl.append(el("li", null, `满额细节：进区块 ${fmt.format(data.capReached.height)} 前为 ${fmt.format(data.capReached.beforeAmt)}；该块计入 ${fmt.format(data.capReached.includedInBlock)} 笔后满额；同块再往后 ${fmt.format(data.capReached.excludedSameBlock)} 笔因会超上限未计入。`));
+  }
+  timeline.append(tl);
+  hero.append(timeline);
+
   const index = el("p", "index-line");
   const holderWhen = data.holdersUpdatedText
-    ? `持有人核对于 ${data.holdersUpdatedText}（上海）`
-    : "持有人全量核对尚未完成";
-  index.textContent = `已扫描至区块 ${fmt.format(data.scannedHeight)}（区块时间 ${data.lastBlockTimeText || "—"}，上海）。链尖 ${fmt.format(data.chainTip)}。${holderWhen}。大约每 5 分钟由 GitHub Actions 增量扫描这个高度之后的新区块，并重新核对当前持有人，再写成静态数据发布。${data.message || ""}`;
+    ? `持有人快照时间 ${data.holdersUpdatedText}（上海）`
+    : "持有人快照时间未知";
+  const snapHeight = range.holderSnapshotHeight || data.scannedHeight;
+  const snapTime = range.holderSnapshotTime || data.lastBlockTimeText || "—";
+  index.textContent = `这是冻结快照，不是实时更新。有效铸造按铭文在区块顺序计入，区间为部署区块 ${fmt.format(range.deployHeight || 978866)} 到满额区块 ${fmt.format(range.capHeight || 978978)}；不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海），以便查询当时的当前持有地址。${holderWhen}。不再每 5 分钟扫链。${data.message || ""}`;
   hero.append(index);
   if (data.error) hero.append(el("p", "err", data.error));
 
@@ -69,12 +86,9 @@ function renderOverview(data) {
   const cols = el("div", "cols");
   const left = el("div");
   left.append(el("h2", null, "这份账怎么算"));
-  left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。总量按有效 mint 铭文在区块里的顺序累加，不是把区块里所有地址都算进来。"));
-  if (data.capReached) {
-    left.append(el("p", null, `从部署区块 ${fmt.format(data.capReached.deployHeight)}（${data.capReached.deployTime}，上海）起累计：区块 ${fmt.format(data.capReached.height)}（${data.capReached.time}，上海）满额。进该块前 ${fmt.format(data.capReached.beforeAmt)}，块内计入 ${fmt.format(data.capReached.includedInBlock)} 笔后达到 21,000,000；同块再往后的 ${fmt.format(data.capReached.excludedSameBlock)} 笔因会超上限未计入。首铸在区块 ${fmt.format(data.capReached.firstMintHeight)}（${data.capReached.firstMintTime}）。`));
-  }
-  left.append(el("p", null, `基准快照扫到区块 978969（截止 ${data.baselineCutoff}，上海），并已继续扫到区块 ${fmt.format(data.checkpointHeight)}（${data.checkpointTime}）。之后由定时任务大约每 5 分钟只拉取更高的已确认区块，不重扫更早的区块，并把结果写成静态数据。`));
-  left.append(el("p", null, "地址余额按当前持有人计算，不是只记第一次接收。每一轮都会查看铭文所在的输出有没有被确认花费：没花掉，地址不变；已经转出，就从旧地址减掉，加到新的当前持有人。若你贴的是付款地址，页面只会合并「由该付款资助打出、且归因明确」的那些独立 mint 地址，不会把无关地址并进来。页面上的核对时间是最近一轮完整跑完的时间（上海）。"));
+  left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。总量按有效 mint 铭文在区块里的顺序累加到上限，不是把区块里所有地址都算进来。"));
+  left.append(el("p", null, `索引区间：部署区块 978,866（2026-12-05 17:56:02，上海）→ 首铸区块 978,868（2026-12-05 18:19:38）→ 满额区块 978,978（2026-12-06 13:59:15）。进满额块前 20,502,000；块内计入 498 笔后达到 21,000,000；同块再往后 1,628 笔超上限未计入。`));
+  left.append(el("p", null, "本站已冻结：不再实时或每 5 分钟扫新块。地址查询仍可用——当前持有人按快照时铭文所在、尚未被确认花费的输出地址计算；若你贴的是付款地址，只会合并「由该付款资助打出、且归因明确」的那些独立 mint 地址，不会把无关地址并进来。"));
 
   const right = el("div");
   right.append(el("h2", null, "部署"));
@@ -115,6 +129,7 @@ function renderOverview(data) {
     "qbrc-20 不是标准 BRC-20。浏览器里 2023 年的 QNTM 是另一个 ticker，这里没有用那套余额。",
     "数字来自铭文正文，不是协议官方的余额索引。",
     "未确认交易里的铭文不在已铸造总量里。",
+    "这是冻结快照，不会再跟新块；转出若发生在快照之后，页面不会自动改。",
     "与 Ord Dropz、PQSB 金库铭文无关。",
     data.excludedCount
       ? `有 ${fmt.format(data.excludedCount)} 笔相关铭文被排除，不在上面的总量里。`
@@ -135,9 +150,9 @@ const PAGE = 40;
 
 function holderStamp(data) {
   if (data.holdersUpdatedText) {
-    return el("p", "fine", `持有人核对时间：${data.holdersUpdatedText}（上海）。这次查询反映的是这一轮结束时的当前持有人。`);
+    return el("p", "fine", `冻结快照持有人时间：${data.holdersUpdatedText}（上海）。查询反映快照结束时的当前持有人；付款合并跟铭文当前所在地址。`);
   }
-  return el("p", "fine", "持有人全量核对还没跑完第一轮，数字可能还会变。");
+  return el("p", "fine", "持有人快照时间未知。");
 }
 
 function renderInscriptionTable(rows, withOwner) {

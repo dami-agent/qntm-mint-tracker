@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 concurrency:
   group: qntm-static-scan
@@ -69,6 +70,8 @@ jobs:
 
       - name: Persist indexer state to data branch
         if: always() && hashFiles('data/db.json') != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           gzip -9c data/db.json > "$RUNNER_TEMP/db.json.gz"
@@ -89,6 +92,8 @@ jobs:
 
       - name: Deploy site to gh-pages
         if: hashFiles('site/index.html') != '' && hashFiles('site/data/overview.json') != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: gh-pages
@@ -97,6 +102,13 @@ jobs:
           single-commit: true
           git-config-name: qntm-bot
           git-config-email: qntm-bot@users.noreply.github.com
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+
+
+
+
+
 
 
 

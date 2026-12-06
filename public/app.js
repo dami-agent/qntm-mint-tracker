@@ -381,9 +381,13 @@ function syncModeBar() {
     btn.setAttribute("aria-selected", selected ? "true" : "false");
   }
   if (note) {
-    note.textContent = currentMode === "vault"
-      ? "默认按部署者口径：只统计铸造时落在一次性 P2WSH 金库形态上的有效 mint。可切换回「全部规范 mint」原口径。"
-      : "原口径：只要铭文 JSON 规范且未超 max 即计入，不要求打进 PQSB 金库。可切换到部署者金库口径。";
+    const notes = {
+      reveal: "默认按部署者提交-揭示口径：已花费且揭开为官方 PQSB 模板才算已确认有效；揭开非 PQSB 作废；未花费为薛定谔/待揭示。",
+      morph: "金库形态预统计：按一次性 P2WSH、每地址仅一个铸造 UTXO 预估，未揭示的也计入，不是最终确认。",
+      vault: "金库形态预统计：按一次性 P2WSH、每地址仅一个铸造 UTXO 预估，未揭示的也计入，不是最终确认。",
+      all: "原口径：只要铭文 JSON 规范且未超 max 即计入，不要求打进 PQSB 金库。",
+    };
+    note.textContent = notes[currentMode] || notes.reveal;
   }
 }
 
@@ -645,7 +649,8 @@ async function loadOverview() {
   overviewCache = await response.json();
   renderOverview(overviewCache);
   syncModeBar();
-  await Promise.all([loadHolders(), loadFunders(), loadFunderList().then(renderFunderList)]);
+  // holders.json / funders.json can be 15MB+ in some modes; only load them on lookup.
+  await loadFunderList().then(renderFunderList);
 }
 
 async function switchMode(mode) {
@@ -655,12 +660,21 @@ async function switchMode(mode) {
   currentMode = mode;
   setModeInUrl(mode);
   clearModeCaches();
-  syncModeBar();
+  for (const btn of document.querySelectorAll(".mode-switch [data-mode]")) {
+    btn.disabled = true;
+  }
   hero.replaceChildren(el("p", "loading", "正在切换口径…"));
   document.querySelector("#holder-list-body")?.replaceChildren(el("p", "loading", "正在读取付款地址列表…"));
   result.replaceChildren();
-  await loadOverview();
-  if (input.value.trim()) form.requestSubmit();
+  try {
+    await loadOverview();
+    if (input.value.trim()) form.requestSubmit();
+  } finally {
+    for (const btn of document.querySelectorAll(".mode-switch [data-mode]")) {
+      btn.disabled = false;
+    }
+    syncModeBar();
+  }
 }
 
 form.addEventListener("submit", async (event) => {
@@ -676,6 +690,7 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     if (!overviewCache) await loadOverview();
+    result.replaceChildren(el("p", null, "正在查询（首次在该口径下查询可能要加载较大的地址索引，请稍候）…"));
     const [holders, funders] = await Promise.all([loadHolders(), loadFunders()]);
     const data = lookupAddress(address, holders, funders, overviewCache);
     const url = new URL(location.href);

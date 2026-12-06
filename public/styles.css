@@ -145,14 +145,16 @@ h4 { font-family: "Noto Serif SC", "Songti SC", serif; font-size: 18px; margin: 
 
 .mode-bar { margin: 0 0 18px; background: rgba(255, 250, 242, 0.72); border: 1px solid var(--rule); border-radius: 18px; padding: 16px 18px; }
 .mode-title { margin: 0 0 8px; font-weight: 600; }
-.mode-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.mode-switch { display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 2; }
 .mode-switch button {
   border: 1px solid var(--rule); background: #fffaf2; color: var(--ink);
   border-radius: 999px; padding: 8px 14px; cursor: pointer; font: inherit;
+  pointer-events: auto; -webkit-tap-highlight-color: rgba(157,44,31,0.15);
 }
 .mode-switch button[aria-selected="true"] {
   border-color: var(--seal); background: #f4e2c8; color: var(--seal); font-weight: 600;
 }
+.mode-switch button:disabled { opacity: 0.7; cursor: wait; }
 .mode-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 
 .mode-current { margin: 12px 0 0; color: var(--seal); font-weight: 500; }

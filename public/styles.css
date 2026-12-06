@@ -62,6 +62,7 @@ a { color: var(--link); }
 .stat { border-top: 1px solid var(--rule); padding-top: 8px; }
 .stat b { display: block; font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 500; font-size: 18px; }
 .stat span { color: var(--muted); font-size: 13px; }
+.scan-stamp { margin: 8px 0 0; font-size: 14px; color: var(--seal); font-weight: 500; }
 .index-line { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
 .hint, .fine { color: var(--muted); }
 label { display: block; font-size: 14px; margin-bottom: 6px; }

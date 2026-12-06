@@ -118,8 +118,12 @@ function renderOverview(data) {
   const scanLine = liveScan
     ? "金库口径未满时约每 5 分钟扫链更新。"
     : (data.frozen ? "金库口径已满额后不再为供应扫新铸造。" : "更新节奏见页面说明。");
+  const scanDone = data.scanCompletedText || null;
   index.textContent = `有效铸造按铭文在区块顺序计入；部署区块 ${fmt.format(range.deployHeight || 978866)}，${endH != null ? `${endLabel} ${fmt.format(endH)}（${endT}，上海）` : "该口径尚未打满"}。不是把 Bitcoin 上所有地址都索引进来。持有人核对额外扫到区块 ${fmt.format(snapHeight)}（区块时间 ${snapTime}，上海）。${holderWhen}。${scanLine}${extra}`;
   hero.append(index);
+  if (scanDone) {
+    hero.append(el("p", "scan-stamp", `上次扫链完成：${scanDone}（上海）。上面「最后一笔有效 mint」是铭文所在区块时间，不是这次扫链刷新时间。`));
+  }
   if (data.error) hero.append(el("p", "err", data.error));
 
   notes.replaceChildren();

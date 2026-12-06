@@ -10,7 +10,7 @@ import { formatShanghai } from "../src/time.js";
 import { classifyContent } from "../src/validate.js";
 import { funderFromPreviousTxs, previousTxidsOf } from "../src/funder.js";
 import { buildFunderList } from "../scripts/export-static.js";
-import { countGenesisAddresses, vaultMorphology } from "../src/vault.js";
+import { countGenesisOutpoints, vaultMorphology } from "../src/vault.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reveal = JSON.parse(readFileSync(path.join(root, "test/fixtures/reveal-4.json"), "utf8"));
@@ -186,14 +186,17 @@ test("funder list sorts by merged balance then address and skips unattributed", 
 });
 
 
-test("unique p2wsh genesis counts as vault morphology; reuse and p2tr do not", () => {
+test("unique p2wsh UTXO counts as vault; multi-UTXO reuse and p2tr do not", () => {
   const rows = [
-    { genesis: "bc1qaaa" },
-    { genesis: "bc1qbbb" },
-    { genesis: "bc1qbbb" },
+    { genesis: "bc1qaaa", genesisOutpoint: "aa:0" },
+    { genesis: "bc1qbbb", genesisOutpoint: "bb:0" },
+    { genesis: "bc1qbbb", genesisOutpoint: "bb:1" },
+    { genesis: "bc1qccc", genesisOutpoint: "cc:0" },
+    { genesis: "bc1qccc", genesisOutpoint: "cc:0" },
   ];
-  const counts = countGenesisAddresses(rows);
-  assert.deepEqual(vaultMorphology("v0_p2wsh", "bc1qaaa", counts), { vault: true, reason: "unique_p2wsh" });
+  const counts = countGenesisOutpoints(rows);
+  assert.deepEqual(vaultMorphology("v0_p2wsh", "bc1qaaa", counts), { vault: true, reason: "unique_p2wsh_utxo" });
   assert.deepEqual(vaultMorphology("v0_p2wsh", "bc1qbbb", counts), { vault: false, reason: "reused_p2wsh" });
+  assert.deepEqual(vaultMorphology("v0_p2wsh", "bc1qccc", counts), { vault: true, reason: "unique_p2wsh_utxo" });
   assert.deepEqual(vaultMorphology("v1_p2tr", "bc1qaaa", counts), { vault: false, reason: "not_p2wsh" });
 });

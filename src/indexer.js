@@ -661,12 +661,22 @@ export async function openLedger(options = {}) {
         state.message = "冻结快照：不再扫新块";
         return;
       }
-      console.log("one-shot cycle start: new blocks after last height, then full holder refresh");
+      const fast = process.env.QNTM_FAST_PUBLISH === "1";
+      console.log(fast
+        ? "one-shot FAST: new blocks only (skip full funder/holder refresh)"
+        : "one-shot cycle start: new blocks after last height, then full holder refresh");
       await scanNewBlocks();
       await backfillAddresses();
-      await backfillFunders();
-      if (state.addressReady) await refreshAllHolders();
-      else state.message = `区块已扫到 ${db.scannedHeight}，持有人索引 ${state.txDone}/${state.txTotal}`;
+      if (!fast) {
+        await backfillFunders();
+        if (state.addressReady) await refreshAllHolders();
+        else state.message = `区块已扫到 ${db.scannedHeight}，持有人索引 ${state.txDone}/${state.txTotal}`;
+      } else {
+        db.holdersUpdatedAt = db.holdersUpdatedAt || new Date().toISOString();
+        db.updatedAt = new Date().toISOString();
+        state.message = `快速发布：已扫到区块 ${db.scannedHeight}（跳过全量付款/持有人重核）`;
+        console.log(state.message);
+      }
       saving = saving.then(() => persist());
       await saving;
       console.log(`one-shot done scanned=${db.scannedHeight} blockTime=${formatShanghai(db.lastBlockTime)} holders=${db.holdersUpdatedAt || "not-yet"} ready=${state.addressReady} funders=${funderResolved.size}`);

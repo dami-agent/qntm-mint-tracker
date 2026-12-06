@@ -8,7 +8,7 @@ import { locateInscriptions } from "../src/sat.js";
 import { classifyContent } from "../src/validate.js";
 import { funderFromPreviousTxs, previousTxidsOf } from "../src/funder.js";
 import { createMempool } from "../src/mempool.js";
-import { countGenesisAddresses, vaultMorphology, VAULT_RULE_TEXT } from "../src/vault.js";
+import { VAULT_RULE_TEXT, countGenesisOutpoints, vaultMorphology } from "../src/vault.js";
 import { buildHolders, buildFunders, buildFunderList, buildOverview } from "./export-static.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -267,13 +267,14 @@ async function main() {
     if (vout == null) continue;
     row.genesisType = tx.vout[vout].scriptpubkey_type || null;
     row.genesisValue = tx.vout[vout].value ?? null;
+    row.genesisOutpoint = `${row.txid}:${vout}`;
     if (!row.genesis) row.genesis = tx.vout[vout].scriptpubkey_address || null;
     typed += 1;
   }
   console.log("typed genesis outs", typed);
 
-  const rows = [...byId.values()].filter((r) => r.amt && r.genesis);
-  const counts = countGenesisAddresses(rows);
+  const rows = [...byId.values()].filter((r) => r.amt && r.genesis && r.genesisOutpoint);
+  const counts = countGenesisOutpoints(rows);
   for (const row of rows) {
     const morph = vaultMorphology(row.genesisType, row.genesis, counts);
     row.vault = morph.vault;
@@ -382,7 +383,7 @@ async function main() {
       id: "vault",
       label: "PQSB 金库口径（部署者）",
       shortLabel: "PQSB 金库",
-      description: "只统计铸造时落在一次性 P2WSH 金库形态输出上的规范 qntm mint。这是部署者 CryptoPoltr 所说的抗量子同质化口径。",
+      description: "只统计铸造时落在一次性 P2WSH 金库形态输出上的规范 qntm mint（每地址仅一个铸造 UTXO；同 UTXO 多铭文计入）。这是部署者 CryptoPoltr 所说的抗量子同质化口径。",
       rule: VAULT_RULE_TEXT,
       default: true,
     },

@@ -8,6 +8,7 @@ import { PROTOCOL } from "../src/protocol.js";
 import { locateInscriptions, nextSatpoint } from "../src/sat.js";
 import { formatShanghai } from "../src/time.js";
 import { classifyContent } from "../src/validate.js";
+import { funderFromPreviousTxs, previousTxidsOf } from "../src/funder.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reveal = JSON.parse(readFileSync(path.join(root, "test/fixtures/reveal-4.json"), "utf8"));
@@ -110,4 +111,48 @@ test("sat follows an input offset onto the matching output", () => {
   assert.equal(spot.vout, 1);
   assert.equal(spot.offset, 500);
   assert.equal(spot.address, "bc1qbbb");
+});
+
+test("payment hop with a single payer attributes that funder", () => {
+  const funder = funderFromPreviousTxs([
+    {
+      vin: [
+        { prevout: { scriptpubkey_address: "bc1p947jkzsmdv200p3c2ssvsq9ktflytm6pjqhzx9nt9j3frtwqn40q30w4dz" } },
+      ],
+    },
+  ]);
+  assert.equal(funder, "bc1p947jkzsmdv200p3c2ssvsq9ktflytm6pjqhzx9nt9j3frtwqn40q30w4dz");
+});
+
+test("mixed payers in one previous tx are not attributed", () => {
+  assert.equal(
+    funderFromPreviousTxs([
+      {
+        vin: [
+          { prevout: { scriptpubkey_address: "bc1qpayerone000000000000000000000000000000000" } },
+          { prevout: { scriptpubkey_address: "bc1qpayertwo000000000000000000000000000000000" } },
+        ],
+      },
+    ]),
+    null,
+  );
+});
+
+test("different payers across mint inputs are not merged", () => {
+  assert.equal(
+    funderFromPreviousTxs([
+      { vin: [{ prevout: { scriptpubkey_address: "bc1qaaa" } }] },
+      { vin: [{ prevout: { scriptpubkey_address: "bc1qbbb" } }] },
+    ]),
+    null,
+  );
+});
+
+test("previous txids are unique and ordered", () => {
+  assert.deepEqual(
+    previousTxidsOf({
+      vin: [{ txid: "aa" }, { txid: "bb" }, { txid: "aa" }, {}],
+    }),
+    ["aa", "bb"],
+  );
 });

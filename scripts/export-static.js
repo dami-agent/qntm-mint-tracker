@@ -47,6 +47,7 @@ function mintRow(mint) {
     genesis: mint.genesis,
     owner: mint.owner,
     ownerKind: mint.ownerKind,
+    funder: mint.funder || null,
     pendingSpend: Boolean(mint.pendingSpend),
     mempool: txid ? `https://mempool.space/tx/${txid}` : null,
     ordinals: `https://ordinals.com/inscription/${mint.id}`,
@@ -104,20 +105,116 @@ export function buildHolders(ledger) {
   return holders;
 }
 
-export async function writeSite(outDir, overview, holders) {
+function emptyFunder() {
+  return {
+    balance: 0,
+    count: 0,
+    inscriptions: [],
+    destinations: Object.create(null),
+  };
+}
+
+export function buildFunders(ledger) {
+  const funders = Object.create(null);
+  for (const mint of Object.values(ledger.state.db.mints)) {
+    if (!mint.funder || mint.ownerKind !== "current" || !mint.owner) continue;
+    // Only merge mints currently sitting on independent addresses funded by this payer.
+    // If the payer still holds the mint themselves, holders.json already covers that.
+    if (mint.owner === mint.funder) continue;
+    const row = mintRow(mint);
+    if (!funders[mint.funder]) funders[mint.funder] = emptyFunder();
+    const entry = funders[mint.funder];
+    entry.balance += mint.amt;
+    entry.count += 1;
+    entry.inscriptions.push(row);
+    if (!entry.destinations[mint.owner]) {
+      entry.destinations[mint.owner] = { address: mint.owner, balance: 0, count: 0 };
+    }
+    entry.destinations[mint.owner].balance += mint.amt;
+    entry.destinations[mint.owner].count += 1;
+  }
+
+  const out = Object.create(null);
+  for (const [address, entry] of Object.entries(funders)) {
+    entry.inscriptions.sort(
+      (a, b) =>
+        (a.block ?? 0) - (b.block ?? 0) ||
+        (a.number ?? 0) - (b.number ?? 0) ||
+        a.id.localeCompare(b.id),
+    );
+    out[address] = {
+      balance: entry.balance,
+      count: entry.count,
+      inscriptions: entry.inscriptions,
+      destinations: Object.values(entry.destinations).sort(
+        (a, b) => b.balance - a.balance || a.address.localeCompare(b.address),
+      ),
+    };
+  }
+  return out;
+}
+
+export async function writeSite(outDir, overview, holders, funders) {
   await mkdir(path.join(outDir, "data"), { recursive: true });
   for (const name of ["index.html", "app.js", "styles.css"]) {
     await cp(path.join(ROOT, "public", name), path.join(outDir, name));
   }
   await writeFile(path.join(outDir, "data", "overview.json"), `${JSON.stringify(overview)}\n`);
   await writeFile(path.join(outDir, "data", "holders.json"), `${JSON.stringify(holders)}\n`);
+  await writeFile(path.join(outDir, "data", "funders.json"), `${JSON.stringify(funders)}\n`);
   await writeFile(path.join(outDir, ".nojekyll"), "");
 }
 
+async function enrichMissingFunders(ledger) {
+  const mints = Object.values(ledger.state.db.mints);
+  const pending = new Map();
+  for (const mint of mints) {
+    const parts = splitInscriptionId(mint.id);
+    if (!parts) continue;
+    if ("funder" in mint) continue;
+    if (!pending.has(parts.txid)) pending.set(parts.txid, []);
+    pending.get(parts.txid).push(mint);
+  }
+  if (!pending.size) return { pending: 0, attributed: 0 };
+  const { createMempool } = await import("../src/mempool.js");
+  const { funderFromPreviousTxs, previousTxidsOf } = await import("../src/funder.js");
+  const mempool = createMempool(path.join(ROOT, "data", "cache"));
+  console.log(`export enrich funders for ${pending.size} mint txs`);
+  let attributed = 0;
+  let done = 0;
+  const txids = [...pending.keys()];
+  let cursor = 0;
+  async function worker() {
+    while (cursor < txids.length) {
+      const txid = txids[cursor++];
+      const group = pending.get(txid);
+      try {
+        const tx = await mempool.getTx(txid);
+        const prevIds = previousTxidsOf(tx);
+        const prevTxs = [];
+        for (const prevId of prevIds) prevTxs.push(await mempool.getTx(prevId));
+        const funder = funderFromPreviousTxs(prevTxs);
+        for (const mint of group) mint.funder = funder;
+        if (funder) attributed += 1;
+      } catch (error) {
+        console.error(`export funder ${txid.slice(0, 12)}… ${error.message}`);
+        for (const mint of group) mint.funder = null;
+      }
+      done += 1;
+      if (done % 100 === 0 || done === txids.length) console.log(`export funders ${done}/${txids.length}`);
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, () => worker()));
+  return { pending: pending.size, attributed };
+}
+
 export async function exportStatic(ledger, outDir = path.join(ROOT, "site")) {
+  const enrich = await enrichMissingFunders(ledger);
   const overview = buildOverview(ledger);
+  overview.funderEnrich = enrich;
   const holders = buildHolders(ledger);
-  await writeSite(outDir, overview, holders);
+  const funders = buildFunders(ledger);
+  await writeSite(outDir, overview, holders, funders);
   return {
     outDir,
     overview: {
@@ -129,6 +226,10 @@ export async function exportStatic(ledger, outDir = path.join(ROOT, "site")) {
       addressReady: overview.addressReady,
       holdersUpdatedText: overview.holdersUpdatedText,
       holderAddresses: Object.keys(holders).length,
+      funderAddresses: Object.keys(funders).length,
+      funderTxDone: overview.funderTxDone,
+      funderTxTotal: overview.funderTxTotal,
+      funderEnrich: enrich,
     },
   };
 }

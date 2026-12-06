@@ -115,3 +115,7 @@ ul { margin: 8px 0 0; padding-left: 18px; }
   button { height: 44px; }
   .top { flex-direction: column; }
 }
+
+.destinations { margin: 8px 0 14px; padding-left: 18px; color: var(--muted); }
+.destinations li { margin: 4px 0; word-break: break-all; }
+h4 { font-family: "Noto Serif SC", "Songti SC", serif; font-size: 18px; margin: 16px 0 6px; }

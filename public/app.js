@@ -69,9 +69,12 @@ function renderOverview(data) {
   const cols = el("div", "cols");
   const left = el("div");
   left.append(el("h2", null, "这份账怎么算"));
-  left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。"));
+  left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。总量按有效 mint 铭文在区块里的顺序累加，不是把区块里所有地址都算进来。"));
+  if (data.capReached) {
+    left.append(el("p", null, `从部署区块 ${fmt.format(data.capReached.deployHeight)}（${data.capReached.deployTime}，上海）起累计：区块 ${fmt.format(data.capReached.height)}（${data.capReached.time}，上海）满额。进该块前 ${fmt.format(data.capReached.beforeAmt)}，块内计入 ${fmt.format(data.capReached.includedInBlock)} 笔后达到 21,000,000；同块再往后的 ${fmt.format(data.capReached.excludedSameBlock)} 笔因会超上限未计入。首铸在区块 ${fmt.format(data.capReached.firstMintHeight)}（${data.capReached.firstMintTime}）。`));
+  }
   left.append(el("p", null, `基准快照扫到区块 978969（截止 ${data.baselineCutoff}，上海），并已继续扫到区块 ${fmt.format(data.checkpointHeight)}（${data.checkpointTime}）。之后由定时任务大约每 5 分钟只拉取更高的已确认区块，不重扫更早的区块，并把结果写成静态数据。`));
-  left.append(el("p", null, "地址余额按当前持有人计算，不是只记第一次接收。每一轮都会查看铭文所在的输出有没有被确认花费：没花掉，地址不变；已经转出，就从旧地址减掉，加到新的当前持有人。页面上的核对时间是最近一轮完整跑完的时间（上海）。"));
+  left.append(el("p", null, "地址余额按当前持有人计算，不是只记第一次接收。每一轮都会查看铭文所在的输出有没有被确认花费：没花掉，地址不变；已经转出，就从旧地址减掉，加到新的当前持有人。若你贴的是付款地址，页面只会合并「由该付款资助打出、且归因明确」的那些独立 mint 地址，不会把无关地址并进来。页面上的核对时间是最近一轮完整跑完的时间（上海）。"));
 
   const right = el("div");
   right.append(el("h2", null, "部署"));
@@ -137,40 +140,19 @@ function holderStamp(data) {
   return el("p", "fine", "持有人全量核对还没跑完第一轮，数字可能还会变。");
 }
 
-function renderResult(data) {
-  lastLookup = data;
-  result.replaceChildren();
-  const head = el("h3", null, data.count ? "当前持有" : "没有查到");
-  result.append(head);
-  result.append(holderStamp(data));
-  if (data.partial) result.append(el("div", "warn", data.message));
-  if (!data.count && !data.transferredAway && !data.unresolvedHere) {
-    result.append(el("div", "empty", "这个地址在目前已索引的有效 qntm mint 里没有余额。"));
-    if (!data.partial) result.append(el("p", "fine", data.message));
-    return;
-  }
-  const balance = el("p", "balance", `${fmt.format(data.balance)} qntm`);
-  result.append(balance);
-  result.append(el("p", null, `${fmt.format(data.count)} 笔铭文。${data.ownershipLabel}。`));
-  if (!data.partial) result.append(el("p", "fine", data.message));
-  if (data.transferredAway) {
-    result.append(el("p", null, `另有 ${fmt.format(data.transferredAway)} 笔最初打到该地址，但已经转出，不计入上面的余额。`));
-  }
-  if (data.unresolvedHere) {
-    result.append(el("p", null, `另有 ${fmt.format(data.unresolvedHere)} 笔只能确认是打到该地址（首次接收），当前持有人还没跟上，这几笔没有计入余额。`));
-  }
-  if (!data.inscriptions.length) return;
-
-  const pages = Math.ceil(data.inscriptions.length / PAGE);
-  page = Math.min(page, pages - 1);
-  const slice = data.inscriptions.slice(page * PAGE, page * PAGE + PAGE);
+function renderInscriptionTable(rows, withOwner) {
+  if (!rows.length) return null;
+  const pages = Math.ceil(rows.length / PAGE);
+  page = Math.min(page, Math.max(0, pages - 1));
+  const slice = rows.slice(page * PAGE, page * PAGE + PAGE);
   const wrap = el("div", "table-wrap");
   const table = document.createElement("table");
   const thead = document.createElement("thead");
   const hr = document.createElement("tr");
-  for (const name of ["铭文", "编号", "数量", "区块", "时间（上海）", "链接"]) {
-    hr.append(el("th", null, name));
-  }
+  const headers = withOwner
+    ? ["铭文", "当前地址", "编号", "数量", "区块", "时间（上海）", "链接"]
+    : ["铭文", "编号", "数量", "区块", "时间（上海）", "链接"];
+  for (const name of headers) hr.append(el("th", null, name));
   thead.append(hr);
   table.append(thead);
   const tbody = document.createElement("tbody");
@@ -179,8 +161,11 @@ function renderResult(data) {
     const idCell = el("td", "mono");
     idCell.append(link(row.ordinals, shortId(row.id)));
     if (row.pendingSpend) idCell.append(el("div", "fine", "有一笔未确认转出，余额仍按已确认的持有人"));
-    if (row.genesis && row.owner && row.genesis !== row.owner) idCell.append(el("div", "fine", `首次接收 ${row.genesis}`));
+    if (!withOwner && row.genesis && row.owner && row.genesis !== row.owner) {
+      idCell.append(el("div", "fine", `首次接收 ${row.genesis}`));
+    }
     tr.append(idCell);
+    if (withOwner) tr.append(el("td", "mono", row.owner || "—"));
     tr.append(el("td", "mono", row.number == null ? "—" : `#${fmt.format(row.number)}`));
     tr.append(el("td", "mono", fmt.format(row.amt)));
     tr.append(el("td", "mono", row.block == null ? "—" : fmt.format(row.block)));
@@ -192,7 +177,8 @@ function renderResult(data) {
   }
   table.append(tbody);
   wrap.append(table);
-  result.append(wrap);
+  const frag = document.createDocumentFragment();
+  frag.append(wrap);
   if (pages > 1) {
     const pager = el("div", "pager");
     const prev = document.createElement("button");
@@ -206,13 +192,67 @@ function renderResult(data) {
     next.disabled = page >= pages - 1;
     next.addEventListener("click", () => { page += 1; renderResult(lastLookup); });
     pager.append(prev, el("span", null, `${page + 1} / ${pages}`), next);
-    result.append(pager);
+    frag.append(pager);
   }
+  return frag;
+}
+
+function renderResult(data) {
+  lastLookup = data;
+  result.replaceChildren();
+  const hasHold = data.count > 0;
+  const hasFunded = (data.fundedCount || 0) > 0;
+  const head = el("h3", null, hasHold || hasFunded ? "查询结果" : "没有查到");
+  result.append(head);
+  result.append(holderStamp(data));
+  if (data.partial) result.append(el("div", "warn", data.message));
+
+  if (!hasHold && !hasFunded && !data.transferredAway && !data.unresolvedHere) {
+    result.append(el("div", "empty", "这个地址在目前已索引的有效 qntm mint 里没有余额，也不是已归因的付款地址。"));
+    if (!data.partial) result.append(el("p", "fine", data.message));
+    return;
+  }
+
+  if (hasHold) {
+    result.append(el("h4", null, "当前持有"));
+    result.append(el("p", "balance", `${fmt.format(data.balance)} qntm`));
+    result.append(el("p", null, `${fmt.format(data.count)} 笔铭文。${data.ownershipLabel}。`));
+  }
+
+  if (hasFunded) {
+    result.append(el("h4", null, "由该付款地址资助打出的有效 mint"));
+    result.append(el("p", "balance", `${fmt.format(data.fundedBalance)} qntm`));
+    result.append(el("p", null, `共 ${fmt.format(data.fundedCount)} 笔，目前在这些独立地址上（按铭文当前持有人合并，不把无关地址算进来）。`));
+    if (data.fundedDestinations?.length) {
+      const list = document.createElement("ul");
+      list.className = "destinations";
+      for (const dest of data.fundedDestinations) {
+        const item = document.createElement("li");
+        item.append(el("code", "mono", dest.address), document.createTextNode(` · ${fmt.format(dest.count)} 笔 · ${fmt.format(dest.balance)} qntm`));
+        list.append(item);
+      }
+      result.append(list);
+    }
+  }
+
+  if (!data.partial) result.append(el("p", "fine", data.message));
+  if (data.transferredAway) {
+    result.append(el("p", null, `另有 ${fmt.format(data.transferredAway)} 笔最初打到该地址，但已经转出，不计入上面的余额。`));
+  }
+  if (data.unresolvedHere) {
+    result.append(el("p", null, `另有 ${fmt.format(data.unresolvedHere)} 笔只能确认是打到该地址（首次接收），当前持有人还没跟上，这几笔没有计入余额。`));
+  }
+
+  const tableRows = hasHold ? data.inscriptions : (data.funded || []);
+  const table = renderInscriptionTable(tableRows, !hasHold && hasFunded);
+  if (table) result.append(table);
 }
 
 let overviewCache = null;
 let holdersCache = null;
 let holdersPromise = null;
+let fundersCache = null;
+let fundersPromise = null;
 
 function normalizeClientAddress(input) {
   if (typeof input !== "string") return null;
@@ -240,9 +280,31 @@ async function loadHolders() {
   return holdersPromise;
 }
 
-function lookupAddress(address, holders, overview) {
+async function loadFunders() {
+  if (fundersCache) return fundersCache;
+  if (!fundersPromise) {
+    fundersPromise = fetch("data/funders.json", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("付款归因读取失败");
+        fundersCache = await response.json();
+        return fundersCache;
+      })
+      .catch((error) => {
+        fundersPromise = null;
+        throw error;
+      });
+  }
+  return fundersPromise;
+}
+
+function lookupAddress(address, holders, funders, overview) {
   const row = holders[address];
-  if (!row) {
+  const funded = funders[address];
+  const baseMessage = overview.addressReady
+    ? "余额按当前持有人计算；付款地址只会合并该付款资助打出、且归因明确的有效 mint（跟铭文当前所在地址，不把无关地址并进来）。"
+    : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`;
+
+  if (!row && !funded) {
     return {
       address,
       partial: !overview.addressReady,
@@ -251,6 +313,10 @@ function lookupAddress(address, holders, overview) {
       balance: 0,
       count: 0,
       inscriptions: [],
+      fundedBalance: 0,
+      fundedCount: 0,
+      funded: [],
+      fundedDestinations: [],
       transferredAway: 0,
       transferred: [],
       unresolvedHere: 0,
@@ -259,28 +325,35 @@ function lookupAddress(address, holders, overview) {
       scannedHeight: overview.scannedHeight,
       lastBlockTimeText: overview.lastBlockTimeText,
       message: overview.addressReady
-        ? "这个地址在目前已索引的有效 qntm mint 里没有余额。"
-        : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`,
+        ? "这个地址在目前已索引的有效 qntm mint 里没有余额，也不是已归因的付款地址。"
+        : baseMessage,
     };
   }
+
+  // Avoid double-counting: funded map already excludes mints still held by the payer.
+  const heldIds = new Set((row?.inscriptions || []).map((item) => item.id));
+  const fundedRows = (funded?.inscriptions || []).filter((item) => !heldIds.has(item.id));
+
   return {
     address,
     partial: !overview.addressReady,
     ownership: "current",
     ownershipLabel: "当前持有人",
-    balance: row.balance,
-    count: row.count,
-    inscriptions: row.inscriptions || [],
-    transferredAway: row.transferredAway || 0,
-    transferred: row.transferred || [],
-    unresolvedHere: row.unresolvedHere || 0,
+    balance: row?.balance || 0,
+    count: row?.count || 0,
+    inscriptions: row?.inscriptions || [],
+    fundedBalance: fundedRows.reduce((sum, item) => sum + item.amt, 0),
+    fundedCount: fundedRows.length,
+    funded: fundedRows,
+    fundedDestinations: funded?.destinations || [],
+    transferredAway: row?.transferredAway || 0,
+    transferred: row?.transferred || [],
+    unresolvedHere: row?.unresolvedHere || 0,
     holdersUpdatedAt: overview.holdersUpdatedAt || null,
     holdersUpdatedText: overview.holdersUpdatedText || null,
     scannedHeight: overview.scannedHeight,
     lastBlockTimeText: overview.lastBlockTimeText,
-    message: overview.addressReady
-      ? "余额是这些有效 mint 铭文的 amt 之和，按最近一轮核对的当前持有人计算。当前持有人是铭文所在、且链上尚未被确认花费的输出地址。若这一轮发现输出已被花费，余额会从旧地址去掉，记到新地址。"
-      : `持有人索引还没建完（${overview.txDone}/${overview.txTotal} 笔交易）。下面的数字可能偏低，请等索引完成后再当作结果。`,
+    message: baseMessage,
   };
 }
 
@@ -289,7 +362,7 @@ async function loadOverview() {
   if (!response.ok) throw new Error("概览读取失败");
   overviewCache = await response.json();
   renderOverview(overviewCache);
-  loadHolders().catch(() => {});
+  Promise.all([loadHolders(), loadFunders()]).catch(() => {});
 }
 
 form.addEventListener("submit", async (event) => {
@@ -305,8 +378,8 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     if (!overviewCache) await loadOverview();
-    const holders = await loadHolders();
-    const data = lookupAddress(address, holders, overviewCache);
+    const [holders, funders] = await Promise.all([loadHolders(), loadFunders()]);
+    const data = lookupAddress(address, holders, funders, overviewCache);
     const url = new URL(location.href);
     url.searchParams.set("address", data.address);
     history.replaceState(null, "", url);

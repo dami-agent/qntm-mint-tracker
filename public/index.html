@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>qntm 铸造账本</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect fill='%23f3ecdf' width='64' height='64'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%239d2c1f' stroke-width='3'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-size='16' fill='%239d2c1f' font-family='serif'%3Eq%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">个人临时账本 · 只读 · 非官方</p>
+        <h1>qntm 铸造账本</h1>
+        <p class="lede">按 Bitcoin 链上铭文正文，统计 qbrc-20 <strong>qntm</strong> 已经铸出多少、以及某个地址目前持有多少。不连接钱包，也不能在这里铸造或交易。</p>
+      </div>
+      <div class="seal" aria-hidden="true">只读</div>
+    </header>
+
+    <section class="hero" id="hero">
+      <p class="loading">正在读取账本…</p>
+    </section>
+
+    <section class="lookup">
+      <h2>查一个地址</h2>
+      <p class="hint">把 Bitcoin 地址粘贴进来。支持 bc1（原生隔离见证和 Taproot）、1 开头和 3 开头。不需要连接钱包。</p>
+      <form id="form">
+        <label for="address">Bitcoin 地址</label>
+        <div class="row">
+          <input id="address" name="address" autocomplete="off" spellcheck="false" placeholder="bc1… / 1… / 3…">
+          <button type="submit">查询持有量</button>
+        </div>
+      </form>
+      <div id="result"></div>
+    </section>
+
+    <section class="notes" id="notes"></section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

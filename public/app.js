@@ -1,0 +1,252 @@
+const hero = document.querySelector("#hero");
+const notes = document.querySelector("#notes");
+const result = document.querySelector("#result");
+const form = document.querySelector("#form");
+const input = document.querySelector("#address");
+
+const fmt = new Intl.NumberFormat("en-US");
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function link(href, text) {
+  const node = document.createElement("a");
+  node.href = href;
+  node.target = "_blank";
+  node.rel = "noreferrer";
+  node.textContent = text;
+  return node;
+}
+
+function shortId(id) {
+  if (!id) return "—";
+  return `${id.slice(0, 8)}…i${id.split("i").at(-1)}`;
+}
+
+function renderOverview(data) {
+  hero.replaceChildren();
+  const figures = el("div", "figures");
+  const minted = el("p", "minted");
+  minted.append(document.createTextNode(fmt.format(data.minted)));
+  minted.append(el("span", null, ` / ${fmt.format(data.max)}`));
+  const badge = el("div", data.stillMinting ? "badge" : "badge full", data.stillMinting ? "仍在铸造" : "已到上限");
+  figures.append(minted, badge);
+  hero.append(figures);
+
+  const bar = el("div", "bar");
+  const fill = document.createElement("i");
+  fill.style.width = `${Math.min(100, data.progress)}%`;
+  bar.append(fill);
+  hero.append(bar);
+
+  const stats = el("div", "stats");
+  const cells = [
+    [`${data.progress.toFixed(2)}%`, "进度"],
+    [fmt.format(data.count), "有效 mint 铭文"],
+    [fmt.format(data.remainingAmt), "剩余额度"],
+    [data.protocol.firstMintTime, "首次铸造（上海）"],
+  ];
+  for (const [value, label] of cells) {
+    const stat = el("div", "stat");
+    stat.append(el("b", null, value), el("span", null, label));
+    stats.append(stat);
+  }
+  hero.append(stats);
+
+  const index = el("p", "index-line");
+  const holderWhen = data.holdersUpdatedText
+    ? `持有人核对于 ${data.holdersUpdatedText}（上海）`
+    : "持有人全量核对尚未完成";
+  index.textContent = `已扫描至区块 ${fmt.format(data.scannedHeight)}（区块时间 ${data.lastBlockTimeText || "—"}，上海）。链尖 ${fmt.format(data.chainTip)}。${holderWhen}。每 5 分钟只检查这个高度之后的新区块，并重新核对当前持有人。${data.message || ""}`;
+  hero.append(index);
+  if (data.error) hero.append(el("p", "err", data.error));
+
+  notes.replaceChildren();
+  const cols = el("div", "cols");
+  const left = el("div");
+  left.append(el("h2", null, "这份账怎么算"));
+  left.append(el("p", null, "只统计铭文正文里单独的一个 JSON：p 为 qbrc-20、op 为 mint、tick 为 qntm。amt 按铭文里的整数字符串相加，不另除以 10^18。同一铭文里拼了两段 JSON，或正文以 json 前缀开头的，不计入。未确认的内存池铭文也不计入。"));
+  left.append(el("p", null, `基准快照扫到区块 978969（截止 ${data.baselineCutoff}，上海），并已继续扫到区块 ${fmt.format(data.checkpointHeight)}（${data.checkpointTime}）。之后每 5 分钟只拉取更高的已确认区块，不重扫更早的区块。`));
+  left.append(el("p", null, "地址余额按当前持有人计算，不是只记第一次接收。每一轮都会查看铭文所在的输出有没有被确认花费：没花掉，地址不变；已经转出，就从旧地址减掉，加到新的当前持有人。页面上的核对时间是最近一轮完整跑完的时间（上海）。"));
+
+  const right = el("div");
+  right.append(el("h2", null, "部署"));
+  const dl = document.createElement("dl");
+  dl.className = "deploy";
+  const rows = [
+    ["协议", `${data.protocol.p} / ${data.protocol.tick}`],
+    ["max / lim / dec", `${data.protocol.max} / ${data.protocol.lim} / ${data.protocol.dec}`],
+    ["部署区块", `${fmt.format(data.protocol.deployHeight)} · ${data.protocol.deployTime}`],
+    ["铭文编号", `#${fmt.format(data.protocol.deployNumber)}`],
+    ["首铸编号", `#${fmt.format(data.protocol.firstMintNumber)} · 区块 ${fmt.format(data.protocol.firstMintHeight)}`],
+  ];
+  for (const [name, value] of rows) {
+    dl.append(el("dt", null, name), el("dd", null, value));
+  }
+  right.append(dl);
+  const links = el("p");
+  links.append(link(data.links.deployTx, "部署交易"), document.createTextNode(" · "), link(data.links.deployInscription, "部署铭文"), document.createTextNode(" · "), link(data.links.firstMint, "第一笔 mint"));
+  right.append(links);
+  const pre = document.createElement("pre");
+  pre.textContent = JSON.stringify({
+    p: data.protocol.p,
+    op: "deploy",
+    tick: data.protocol.tick,
+    max: data.protocol.max,
+    lim: data.protocol.lim,
+    dec: data.protocol.dec,
+  }, null, 2);
+  right.append(pre);
+  cols.append(left, right);
+  notes.append(cols);
+
+  const caveats = el("div");
+  caveats.append(el("h2", null, "请不要把它当成官方索引"));
+  const list = document.createElement("ul");
+  for (const item of [
+    "这是个人临时账本，只读。没有铸造按钮，也不提供交易或钱包连接。",
+    "qbrc-20 不是标准 BRC-20。浏览器里 2023 年的 QNTM 是另一个 ticker，这里没有用那套余额。",
+    "数字来自铭文正文，不是协议官方的余额索引。",
+    "未确认交易里的铭文不在已铸造总量里。",
+    "与 Ord Dropz、PQSB 金库铭文无关。",
+    data.excludedCount
+      ? `有 ${fmt.format(data.excludedCount)} 笔相关铭文被排除，不在上面的总量里。`
+      : "快照里有 2 笔格式不合格的铭文，没有计入 5484。",
+  ]) list.append(el("li", null, item));
+  caveats.append(list);
+  if (data.excluded?.length) {
+    const extra = el("p", "fine");
+    extra.textContent = data.excluded.map((item) => `${shortId(item.id)}：${item.reason}`).join(" ");
+    caveats.append(extra);
+  }
+  notes.append(caveats);
+}
+
+let page = 0;
+let lastLookup = null;
+const PAGE = 40;
+
+function holderStamp(data) {
+  if (data.holdersUpdatedText) {
+    return el("p", "fine", `持有人核对时间：${data.holdersUpdatedText}（上海）。这次查询反映的是这一轮结束时的当前持有人。`);
+  }
+  return el("p", "fine", "持有人全量核对还没跑完第一轮，数字可能还会变。");
+}
+
+function renderResult(data) {
+  lastLookup = data;
+  result.replaceChildren();
+  const head = el("h3", null, data.count ? "当前持有" : "没有查到");
+  result.append(head);
+  result.append(holderStamp(data));
+  if (data.partial) result.append(el("div", "warn", data.message));
+  if (!data.count && !data.transferredAway && !data.unresolvedHere) {
+    result.append(el("div", "empty", "这个地址在目前已索引的有效 qntm mint 里没有余额。"));
+    if (!data.partial) result.append(el("p", "fine", data.message));
+    return;
+  }
+  const balance = el("p", "balance", `${fmt.format(data.balance)} qntm`);
+  result.append(balance);
+  result.append(el("p", null, `${fmt.format(data.count)} 笔铭文。${data.ownershipLabel}。`));
+  if (!data.partial) result.append(el("p", "fine", data.message));
+  if (data.transferredAway) {
+    result.append(el("p", null, `另有 ${fmt.format(data.transferredAway)} 笔最初打到该地址，但已经转出，不计入上面的余额。`));
+  }
+  if (data.unresolvedHere) {
+    result.append(el("p", null, `另有 ${fmt.format(data.unresolvedHere)} 笔只能确认是打到该地址（首次接收），当前持有人还没跟上，这几笔没有计入余额。`));
+  }
+  if (!data.inscriptions.length) return;
+
+  const pages = Math.ceil(data.inscriptions.length / PAGE);
+  page = Math.min(page, pages - 1);
+  const slice = data.inscriptions.slice(page * PAGE, page * PAGE + PAGE);
+  const wrap = el("div", "table-wrap");
+  const table = document.createElement("table");
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const name of ["铭文", "编号", "数量", "区块", "时间（上海）", "链接"]) {
+    hr.append(el("th", null, name));
+  }
+  thead.append(hr);
+  table.append(thead);
+  const tbody = document.createElement("tbody");
+  for (const row of slice) {
+    const tr = document.createElement("tr");
+    const idCell = el("td", "mono");
+    idCell.append(link(row.ordinals, shortId(row.id)));
+    if (row.pendingSpend) idCell.append(el("div", "fine", "有一笔未确认转出，余额仍按已确认的持有人"));
+    if (row.genesis && row.owner && row.genesis !== row.owner) idCell.append(el("div", "fine", `首次接收 ${row.genesis}`));
+    tr.append(idCell);
+    tr.append(el("td", "mono", row.number == null ? "—" : `#${fmt.format(row.number)}`));
+    tr.append(el("td", "mono", fmt.format(row.amt)));
+    tr.append(el("td", "mono", row.block == null ? "—" : fmt.format(row.block)));
+    tr.append(el("td", null, row.time || "—"));
+    const links = el("td");
+    links.append(link(row.mempool, "交易"), document.createTextNode(" · "), link(row.ordinals, "铭文"));
+    tr.append(links);
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  wrap.append(table);
+  result.append(wrap);
+  if (pages > 1) {
+    const pager = el("div", "pager");
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.textContent = "上一页";
+    prev.disabled = page === 0;
+    prev.addEventListener("click", () => { page -= 1; renderResult(lastLookup); });
+    const next = document.createElement("button");
+    next.type = "button";
+    next.textContent = "下一页";
+    next.disabled = page >= pages - 1;
+    next.addEventListener("click", () => { page += 1; renderResult(lastLookup); });
+    pager.append(prev, el("span", null, `${page + 1} / ${pages}`), next);
+    result.append(pager);
+  }
+}
+
+async function loadOverview() {
+  const response = await fetch("/api/overview");
+  if (!response.ok) throw new Error("概览读取失败");
+  renderOverview(await response.json());
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  page = 0;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  result.replaceChildren(el("p", null, "正在查询…"));
+  try {
+    const response = await fetch(`/api/address?address=${encodeURIComponent(input.value)}`);
+    const data = await response.json();
+    if (!response.ok) {
+      result.replaceChildren(el("div", "err", data.error || "查询失败"));
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("address", data.address);
+    history.replaceState(null, "", url);
+    renderResult(data);
+  } catch {
+    result.replaceChildren(el("div", "err", "查询失败，请再试一次。"));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("address")) {
+  input.value = params.get("address");
+  form.requestSubmit();
+}
+
+loadOverview().catch(() => {
+  hero.replaceChildren(el("p", "err", "账本暂时读不出来。"));
+});
+setInterval(() => loadOverview().catch(() => {}), 15000);

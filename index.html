@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>qntm 铸造账本</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=20261206r2">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect fill='%23f3ecdf' width='64' height='64'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%239d2c1f' stroke-width='3'/%3E%3Ctext x='32' y='38' text-anchor='middle' font-size='16' fill='%239d2c1f' font-family='serif'%3Eq%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">个人临时账本 · 只读 · 非官方</p>
+        <h1>qntm 铸造账本</h1>
+        <p class="lede">按 Bitcoin 链上铭文正文统计的 qbrc-20 <strong>qntm</strong> 铸造进度。默认按部署者的提交-揭示规则统计，也可切换金库形态预统计或全部规范 mint。揭示确认未满时约每 5 分钟扫一次链并更新。保留地址与付款地址查询。不连接钱包，也不能在这里铸造或交易。</p>
+      </div>
+      <div class="seal" id="seal" aria-hidden="true">扫链</div>
+    </header>
+
+    <section class="mode-bar" id="mode-bar" aria-label="统计口径">
+      <p class="mode-title">统计口径</p>
+      <div class="mode-switch" role="tablist">
+        <button type="button" role="tab" id="mode-reveal" data-mode="reveal" aria-selected="true">PQSB 揭示确认（默认）</button>
+        <button type="button" role="tab" id="mode-morph" data-mode="morph" aria-selected="false">金库形态预统计</button>
+        <button type="button" role="tab" id="mode-all" data-mode="all" aria-selected="false">全部规范 mint</button>
+      </div>
+      <p class="mode-note" id="mode-note">默认按部署者提交-揭示口径：已花费且揭开为官方 PQSB 模板才算已确认有效；揭开非 PQSB 作废；未花费为薛定谔/待揭示。</p>
+    </section>
+
+    <section class="hero" id="hero">
+      <p class="loading">正在读取账本…</p>
+    </section>
+
+    <section class="lookup">
+      <h2>查一个地址</h2>
+      <p class="hint">把 Bitcoin 地址粘贴进来。支持当前持有地址，也支持付款地址（只会合并该付款资助打出的独立 mint 地址）。支持 bc1（原生隔离见证和 Taproot）、1 开头和 3 开头。不需要连接钱包。</p>
+      <form id="form">
+        <label for="address">Bitcoin 地址</label>
+        <div class="row">
+          <input id="address" name="address" autocomplete="off" spellcheck="false" placeholder="bc1… / 1… / 3…">
+          <button type="submit">查询持有量</button>
+        </div>
+      </form>
+      <div id="result"></div>
+    </section>
+
+    <section class="holder-list" id="holder-list">
+      <h2>按付款地址列出的持有人</h2>
+      <p class="hint">这里按付款地址合并余额，不是把那些独立的 mint / 保险库地址逐条当成持有人。余额是该付款资助打出、且归因明确的有效 mint 的当前数量。可先在列表里找钱包，点击一行即查询详情。每页 25 条。</p>
+      <div id="holder-list-body"><p class="loading">正在读取付款地址列表…</p></div>
+    </section>
+
+    <section class="notes" id="notes"></section>
+  </main>
+  <script src="app.js?v=20261206r2"></script>
+</body>
+</html>
